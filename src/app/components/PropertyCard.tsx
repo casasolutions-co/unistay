@@ -1,5 +1,6 @@
 'use client';
 
+import { useState } from 'react';
 import Link from 'next/link';
 import styles from './PropertyCard.module.css';
 
@@ -52,20 +53,23 @@ const IHeart = ({ saved }: { saved: boolean }) => (
 );
 
 export default function PropertyCard({ listing: p, hue = DEFAULT_HUE, saved, onToggleSave, className, query }: PropertyCardProps) {
+  // A broken upstream URL (e.g. an expired partner photo) falls back to the placeholder.
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  const photo = p.coverPhoto && p.coverPhoto !== failedSrc ? p.coverPhoto : null;
   return (
     <div className={`${styles.card} ${className ?? ''}`}>
       <Link href={query ? `/search/${p.id}?${query}` : `/search/${p.id}`} className={styles.cardLink}>
         <div
           className={styles.cardImg}
-          style={p.coverPhoto ? undefined : { background: `repeating-linear-gradient(135deg, ${hue.a} 0 15px, ${hue.b} 15px 30px)` }}
+          style={photo ? undefined : { background: `repeating-linear-gradient(135deg, ${hue.a} 0 15px, ${hue.b} 15px 30px)` }}
         >
           {/* Plain <img> (not next/image): R2 signed URLs, and loading="lazy" is all we need. */}
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          {p.coverPhoto && <img src={p.coverPhoto} alt="" loading="lazy" decoding="async" className={styles.cardPhoto} />}
+          {photo && <img src={photo} alt="" onError={() => setFailedSrc(photo)} loading="lazy" decoding="async" className={styles.cardPhoto} />}
           <span className={styles.cardBadge} style={{ background: p.badge === 'PARTNER' ? '#1c1530' : p.badge === 'PRIVATE' ? '#0d7a5f' : '#6d28d9' }}>
             {p.badge}
           </span>
-          {!p.coverPhoto && <span className={styles.cardImgLabel}>[ photo ]</span>}
+          {!photo && <span className={styles.cardImgLabel}>[ photo ]</span>}
         </div>
 
         <div className={styles.cardBody}>
