@@ -5,6 +5,8 @@ const nextConfig: NextConfig = {
     remotePatterns: [{ protocol: 'https', hostname: '**.imgix.net' }],
   },
   env: {
+    // Baked in at build time: unique per deploy, so caches keyed on it start empty after every deploy.
+    BUILD_ID: process.env.DEPLOY_ID ?? process.env.COMMIT_REF ?? String(Date.now()),
     FIREBASE_API_KEY: process.env.FIREBASE_API_KEY,
     FIREBASE_AUTH_DOMAIN: process.env.FIREBASE_AUTH_DOMAIN,
     FIREBASE_PROJECT_ID: process.env.FIREBASE_PROJECT_ID,

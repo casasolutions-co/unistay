@@ -94,7 +94,8 @@ export async function GET(req: NextRequest) {
 // per visitor. Invalidated on writes via revalidateTag('listings', { expire: 0 }) below
 // and in listings/[id]/route.ts. 5min revalidate keeps it well under the 1h R2
 // signed-URL expiry (see getSignedUrl) so cached cover photos never go stale.
-const getCachedListings = unstable_cache(getListingsData, ['listings'], {
+// BUILD_ID (next.config.ts) changes every deploy, so a deploy never serves the previous one's results.
+const getCachedListings = unstable_cache(getListingsData, ['listings', process.env.BUILD_ID ?? ''], {
   tags: ['listings'],
   revalidate: 300,
 })
