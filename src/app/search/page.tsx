@@ -72,7 +72,7 @@ const IPlus   = () => <svg width="15" height="15" viewBox="0 0 24 24" fill="none
    PAGE
 ═══════════════════════════════════════════════════════════════ */
 
-function SearchPageInner() {
+function SearchPageInner({ defaultCity = '' }: { defaultCity?: string }) {
   const router = useRouter();
   const searchParams = useSearchParams();
 
@@ -89,9 +89,13 @@ function SearchPageInner() {
   /* ── Nav search ── */
   const { query, setQuery, groups, selectCity, placeFor } = useCitySearch(searchParams.get('city') ?? '', placeFromParams(searchParams));
   const place = placeFor(query);
+  // An empty box (cleared with X, or deleted) searches the user's preferred city
+  // instead of all of Germany; logged-out visitors have none and browse everything.
+  const searchText  = query.trim() ? query : defaultCity;
+  const searchPlace = query.trim() ? place : null;
 
   function locationParams(params: URLSearchParams) {
-    placeSearchParams(params, query, place);
+    placeSearchParams(params, searchText, searchPlace);
   }
 
   /* ── Mobile state ── */
@@ -161,7 +165,7 @@ function SearchPageInner() {
     setListings([]);
     setHasMore(false);
     setLoading(true);
-  }, [query, place, filterType, filterSource, filterSort, minVal, maxVal, moveIn]);
+  }, [searchText, searchPlace, filterType, filterSource, filterSort, minVal, maxVal, moveIn]);
 
   useEffect(() => {
     // Always fetch — HOST listings don't require a city. Partner/CASA skip themselves server-side when city is empty.
@@ -205,13 +209,13 @@ function SearchPageInner() {
       .catch(() => { if (ctrl.signal.aborted) return; setLoading(false); setLoadingMore(false); });
     return () => ctrl.abort();
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [query, place, page, filterType, filterSource, filterSort, lo, hi, moveIn]);
+  }, [searchText, searchPlace, page, filterType, filterSource, filterSort, lo, hi, moveIn]);
 
   // Keep the address bar in sync with the active filters, so refreshing,
   // sharing the link, or hitting back restores what's on screen.
   useEffect(() => {
     const params = new URLSearchParams();
-    placeSearchParams(params, query, place);
+    placeSearchParams(params, searchText, searchPlace);
     if (typeSet)        params.set('type', filterType);
     if (minVal > 0)     params.set('minPrice', String(lo));
     if (maxVal < 3000)  params.set('maxPrice', String(hi));
@@ -221,7 +225,7 @@ function SearchPageInner() {
     const qs = params.toString();
     router.replace(qs ? `/search?${qs}` : '/search', { scroll: false });
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [query, place, filterType, filterSource, lo, hi, moveIn, moveOut]);
+  }, [searchText, searchPlace, filterType, filterSource, lo, hi, moveIn, moveOut]);
 
   let filtered = listings;
   if      (filterSort === 'price_asc')  filtered = [...listings].sort((a, b) => a.price - b.price);
@@ -235,9 +239,10 @@ function SearchPageInner() {
   }));
 
 
-  const cityName = resolvedLabel ?? query.trim();
+  const cityName = resolvedLabel ?? (searchText.trim() || 'all of Germany');
   const stayQuery = moveIn ? new URLSearchParams(moveOut ? { moveIn, moveOut } : { moveIn }).toString() : undefined;
-  const inOrNear = resolvedLabel || (place && place.kind !== 'city') ? 'near' : 'in';
+  const inOrNear = resolvedLabel || (searchPlace && searchPlace.kind !== 'city') ? 'near' : 'in';
+  const boxHint = defaultCity ? `Showing ${defaultCity} · type a city, address or university` : null;
 
   const resetFilters = () => {
     setFilterType('Any type'); setFilterSource('all');
@@ -261,7 +266,7 @@ function SearchPageInner() {
               <input
                 type="text"
                 className={styles.mobileSearchInput}
-                placeholder="City, address or university…"
+                placeholder={boxHint ?? "City, address or university…"}
                 value={query}
                 onChange={e => { setQuery(e.target.value); setOpen('search'); }}
                 onFocus={() => setOpen('search')}
@@ -550,7 +555,7 @@ function SearchPageInner() {
             <input
               type="text"
               className={styles.navSearchInput}
-              placeholder="Search city, address or university…"
+              placeholder={boxHint ?? "Search city, address or university…"}
               value={query}
               onChange={e => { setQuery(e.target.value); setOpen('search'); }}
               onFocus={() => setOpen('search')}
@@ -814,22 +819,25 @@ function SearchWithPreferences() {
   const searchParams = useSearchParams();
   const [target, setTarget] = useState<string | null>(() => searchParams.toString() || null);
   const [show, setShow] = useState(false);
+  // Preferred city: where an emptied search box falls back to (see SearchPageInner).
+  const [prefCity, setPrefCity] = useState('');
+  const started = useRef(target !== null);
 
-  useEffect(() => {
-    if (target !== null) return;
-    return onAuthStateChanged(auth, async u => {
-      let qs = '';
-      if (u) {
-        try {
-          const res = await fetch('/api/user/profile', { headers: { Authorization: `Bearer ${await u.getIdToken()}` } });
-          if (res.ok) qs = prefsToQuery((await res.json()).user?.preferences?.housing);
-        } catch { /* fall through to unfiltered search */ }
-      }
-      if (qs) router.replace(`/search?${qs}`, { scroll: false });
-      setTarget(qs);
-    });
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  useEffect(() => onAuthStateChanged(auth, async u => {
+    let housing: HousingPrefs | undefined;
+    if (u) {
+      try {
+        const res = await fetch('/api/user/profile', { headers: { Authorization: `Bearer ${await u.getIdToken()}` } });
+        if (res.ok) housing = (await res.json()).user?.preferences?.housing;
+      } catch { /* fall through to unfiltered search */ }
+    }
+    setPrefCity(housing?.city?.trim() ?? '');
+    if (started.current) return;
+    started.current = true;
+    const qs = prefsToQuery(housing);
+    if (qs) router.replace(`/search?${qs}`, { scroll: false });
+    setTarget(qs);
+  }), [router]);
 
   // Mount the page only once the URL holds the starting filters (its state is
   // initialised from them), then keep it mounted as the page edits the URL.
@@ -838,7 +846,7 @@ function SearchWithPreferences() {
     if (target !== null && searchParams.toString() === target) setShow(true);
   }, [target, searchParams]);
 
-  return show ? <SearchPageInner /> : null;
+  return show ? <SearchPageInner defaultCity={prefCity} /> : null;
 }
 
 export default function SearchPage() {
