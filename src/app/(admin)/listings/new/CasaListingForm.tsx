@@ -4,6 +4,7 @@ import { useState, useEffect, useRef } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import styles from './page.module.css';
+import StreetAutocomplete from './StreetAutocomplete';
 
 type Photo = { r2Key: string; previewUrl: string; uploading?: boolean; error?: string };
 
@@ -62,7 +63,8 @@ function CityPicker({ value, onChange }: { value: string; onChange: (v: string) 
   const [open, setOpen] = useState(false);
   const wrapRef = useRef<HTMLDivElement>(null);
 
-  useEffect(() => { if (!value) setQuery(''); }, [value]);
+  // Follow the parent: cleared, or filled by picking an address suggestion.
+  useEffect(() => { setQuery(value); }, [value]);
 
   const q = query.trim().toLowerCase();
   const suggestions = q.length > 0
@@ -394,8 +396,9 @@ export default function CasaListingForm({ initial }: { initial?: ListingFormInit
                     <path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z" /><circle cx={12} cy={10} r={3} />
                   </svg>
                 </span>
-                <input type="text" placeholder="Street name" value={streetName} onChange={e => setStreetName(e.target.value)}
-                  className={styles.usField} style={{ padding: '0 14px 0 42px' }} />
+                <StreetAutocomplete value={streetName} city={city} onChange={setStreetName}
+                  onPick={p => { setStreetName(p.street); if (p.houseNumber) setHouseNumber(p.houseNumber); setCity(p.city); if (p.postcode) setPostcode(p.postcode); }}
+                  className={styles.usField} style={{ padding: '0 14px 0 42px', width: '100%', boxSizing: 'border-box' }} />
               </div>
               <input type="text" placeholder="No." value={houseNumber} onChange={e => setHouseNumber(e.target.value)}
                 className={styles.usField} style={{ padding: '0 14px', width: 80, flex: 'none' }} />
