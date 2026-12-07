@@ -1097,6 +1097,8 @@ export interface CasaListingInput {
   amenities: string[]
   photos: { r2Key: string; position: number; isCover: boolean }[]
   id?: string
+  /** Looked up from the address on save; null = not found (shows at the city centre). */
+  coords?: { lat: number; lng: number } | null
 }
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -1120,8 +1122,9 @@ export async function createCasaListing(input: CasaListingInput): Promise<string
       min_period, max_period,
       description,
       mate_count, mate_gender, pref_gender, mate_notes,
+      lat, lng,
       status, source, created_at, updated_at
-    ) VALUES (?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'published', 'casa', ?, ?)`,
+    ) VALUES (?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'published', 'casa', ?, ?)`,
     [
       id, input.ptype, input.title,
       input.street, input.city, input.postcode,
@@ -1131,6 +1134,7 @@ export async function createCasaListing(input: CasaListingInput): Promise<string
       input.minPeriod, input.maxPeriod,
       input.desc,
       input.mateCount, input.mateGender, input.prefGender, input.mateNotes,
+      input.coords?.lat ?? 0, input.coords?.lng ?? 0,
       now, now,
     ]
   )
@@ -1172,9 +1176,9 @@ export async function updateListing(id: string, input: CasaListingInput) {
       cold_rent = ?, utilities = ?, deposit = ?, admin_fee = ?,
       avail_from = ?, avail_to = ?, open_ended = ?, min_period = ?, max_period = ?,
       description = ?, mate_count = ?, mate_gender = ?, pref_gender = ?, mate_notes = ?,
-      -- old coordinates are wrong once the address changes; 0 = "use the city centre"
-      lat = CASE WHEN street = ? AND city = ? AND postcode = ? THEN lat ELSE 0 END,
-      lng = CASE WHEN street = ? AND city = ? AND postcode = ? THEN lng ELSE 0 END,
+      -- fresh lookup wins; else keep the old pin if the address is unchanged; 0 = "use the city centre"
+      lat = CASE WHEN ? IS NOT NULL THEN ? WHEN street = ? AND city = ? AND postcode = ? THEN lat ELSE 0 END,
+      lng = CASE WHEN ? IS NOT NULL THEN ? WHEN street = ? AND city = ? AND postcode = ? THEN lng ELSE 0 END,
       updated_at = ?
      WHERE id = ?`,
     [
@@ -1183,7 +1187,8 @@ export async function updateListing(id: string, input: CasaListingInput) {
       input.rent, input.utilities, input.deposit, input.adminFee,
       input.availFrom, input.availTo, input.openEnded ? 1 : 0, input.minPeriod, input.maxPeriod,
       input.desc, input.mateCount, input.mateGender, input.prefGender, input.mateNotes,
-      input.street, input.city, input.postcode, input.street, input.city, input.postcode,
+      input.coords?.lat ?? null, input.coords?.lat ?? null, input.street, input.city, input.postcode,
+      input.coords?.lng ?? null, input.coords?.lng ?? null, input.street, input.city, input.postcode,
       now, id,
     ]
   )

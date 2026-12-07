@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getAdminSession } from '@/lib/session'
 import { createCasaListing, updateListing, getListingForEdit, _writeAudit, type CasaListingInput } from '@/lib/data'
+import { geocodeListingAddress } from '@/lib/userApp'
 
 // Shared validation for create (POST) and admin edit (PUT). Returns an error string or the input.
 function parseListing(body: Record<string, unknown>): string | CasaListingInput {
@@ -46,6 +47,7 @@ export async function POST(req: NextRequest) {
   const input = parseListing(body)
   if (typeof input === 'string') return NextResponse.json({ error: input }, { status: 400 })
 
+  input.coords = await geocodeListingAddress(input.street, input.postcode, input.city)
   try {
     const id = await createCasaListing({ ...input, id: typeof body.listingId === 'string' ? body.listingId : undefined })
     await _writeAudit(session.email, 'listing.casa_create', 'listing', id)
@@ -66,6 +68,7 @@ export async function PUT(req: NextRequest) {
   const input = parseListing(body)
   if (typeof input === 'string') return NextResponse.json({ error: input }, { status: 400 })
 
+  input.coords = await geocodeListingAddress(input.street, input.postcode, input.city)
   try {
     await updateListing(id, input)
     await _writeAudit(session.email, 'listing.edit', 'listing', id)

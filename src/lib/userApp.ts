@@ -21,3 +21,24 @@ export async function refreshUserAppListings() {
     console.error('[userApp] revalidate failed', err)
   }
 }
+
+// Exact coordinates for a listing address, via the student app's /api/places (Mapbox,
+// Germany only — the same lookup as the form's address suggestions). Only trusts a hit in
+// the same postcode, so a typo can't drop the pin in another city. null = not found:
+// the listing then shows at the city centre until the student app's backfill finds it.
+export async function geocodeListingAddress(street: string, postcode: string, city: string): Promise<{ lat: number; lng: number } | null> {
+  const base = process.env.USER_APP_URL ?? 'https://app.casasolutions.co'
+  const q = `${street}, ${postcode} ${city}`
+  try {
+    const res = await fetch(`${base}/api/places?${new URLSearchParams({ q, mode: 'address' })}`, {
+      signal: AbortSignal.timeout(5000), cache: 'no-store',
+    })
+    if (!res.ok) return null
+    const places = await res.json() as { kind: string; postcode: string; lat: number; lng: number }[]
+    const hit = places.find(p => p.kind === 'address' && p.postcode === postcode)
+      ?? places.find(p => p.postcode === postcode)
+    return hit ? { lat: hit.lat, lng: hit.lng } : null
+  } catch {
+    return null
+  }
+}
