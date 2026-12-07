@@ -11,7 +11,6 @@ import { geocodeAddress } from '@/lib/geocode'
 import { getAppSetting } from '@/lib/settings'
 import { searchPlaces, type Place } from '@/lib/places'
 import { findUniversity, universityPlace } from '@/lib/universities'
-import { parseBbox, bboxCenter, type Bbox } from '@/lib/mapArea'
 
 const LIMIT = 20
 
@@ -71,14 +70,10 @@ export async function GET(req: NextRequest) {
   // near=lat,lng — set when the user picked an address/neighbourhood; results
   // stay scoped to `city` but come back nearest-first.
   const nearParts = (sp.get('near') ?? '').split(',').map(Number)
-  // bbox=s,w,n,e — "Search this area" on the map: listings inside the visible
-  // bounds from every source, any city, nearest the map centre first.
-  const bbox = parseBbox(sp.get('bbox'))
-  const near: [number, number] | null = bbox ? bboxCenter(bbox)
-    : nearParts.length === 2 && nearParts.every(Number.isFinite) ? [nearParts[0], nearParts[1]] : null
+  const near: [number, number] | null = nearParts.length === 2 && nearParts.every(Number.isFinite) ? [nearParts[0], nearParts[1]] : null
 
   let result: Awaited<ReturnType<typeof getListingsData>> & { resolvedPlace?: Place } =
-    await getCachedListings(bbox ? '' : city, minPrice, maxPrice, type, moveIn, source, page, near, sort, bbox)
+    await getCachedListings(city, minPrice, maxPrice, type, moveIn, source, page, near, sort)
 
   // Typed a university or address/street/neighbourhood without picking a suggestion: the
   // text matches no city, so look it up and search that place's city nearest-first
@@ -117,7 +112,6 @@ async function getListingsData(
   page: number,
   near: [number, number] | null = null,
   sort?: 'price_asc' | 'price_desc',
-  bbox: Bbox | null = null,
 ) {
   // Stored city names this search matches (aliases, umlauts, "am Main"-style
   // qualifiers). A city query matching none skips the host/CASA queries.
@@ -132,10 +126,7 @@ async function getListingsData(
     const params: (string | number)[] = []
     const conditions: string[] = ["l.status = 'published'", "(l.source IS NULL OR l.source = 'private')", HELD_FILTER]
 
-    if (bbox) {
-      conditions.push('l.lat BETWEEN ? AND ? AND l.lng BETWEEN ? AND ?')
-      params.push(bbox[0], bbox[2], bbox[1], bbox[3])
-    } else if (q) {
+    if (q) {
       conditions.push(`l.city IN ${inList(hostCities.length)}`)
       params.push(...hostCities)
     }
@@ -220,10 +211,7 @@ async function getListingsData(
     const params: (string | number)[] = []
     const conditions: string[] = ["l.status = 'published'", "l.source = 'casa'", HELD_FILTER]
 
-    if (bbox) {
-      conditions.push('l.lat BETWEEN ? AND ? AND l.lng BETWEEN ? AND ?')
-      params.push(bbox[0], bbox[2], bbox[1], bbox[3])
-    } else if (q) {
+    if (q) {
       conditions.push(`l.city IN ${inList(hostCities.length)}`)
       params.push(...hostCities)
     }
@@ -306,7 +294,7 @@ async function getListingsData(
   // ── PARTNER (D1-backed, paginated; city optional — browses all when empty) ──
   const noPartners = { listings: [], total: 0, hasMore: false }
   const partnerResult = source === 'all' || source === 'PARTNER'
-    ? await searchPartnerListings(city, { minPrice, maxPrice, type, moveIn }, page, LIMIT, near, sort, bbox)
+    ? await searchPartnerListings(city, { minPrice, maxPrice, type, moveIn }, page, LIMIT, near, sort)
         .catch(err => { console.error('[GET /api/listings] partner query failed:', err); return noPartners })
     : noPartners
 

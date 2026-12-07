@@ -1,7 +1,6 @@
 import { d1Query } from '../d1'
 import type { UnifiedListing, ListingFilters } from './types'
 import { matchingCities, inList } from './cities'
-import type { Bbox } from '../mapArea'
 
 export function mapType(kindLabel: string, bedrooms: number): string {
   if (kindLabel === 'shared room' || kindLabel === 'private room') return 'Shared flat (WG)'
@@ -63,7 +62,6 @@ export async function searchPartnerListings(
   limit: number,
   near: [number, number] | null = null,
   sort?: 'price_asc' | 'price_desc',
-  bbox: Bbox | null = null,
 ): Promise<{ listings: UnifiedListing[]; total: number; hasMore: boolean }> {
   const conditions: string[] = []
   const params: (string | number)[] = []
@@ -73,11 +71,7 @@ export async function searchPartnerListings(
   // silently returning none.
   // city column stores HousingAnywhere's own names ("Munich", "Offenbach",
   // "Garching bei München") — resolve the query against them first.
-  if (bbox) {
-    // "Search this area": the visible map bounds replace the city filter.
-    conditions.push('lat BETWEEN ? AND ? AND lng BETWEEN ? AND ?')
-    params.push(bbox[0], bbox[2], bbox[1], bbox[3])
-  } else if (city.trim()) {
+  if (city.trim()) {
     const cities = await matchingCities('partner_listings', city)
     if (!cities.length) return { listings: [], total: 0, hasMore: false }
     conditions.push(`city IN ${inList(cities.length)}`)
