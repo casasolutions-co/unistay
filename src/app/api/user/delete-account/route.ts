@@ -1,9 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { revalidateTag } from 'next/cache';
 import { adminAuth } from '@/lib/firebase-admin';
 import { d1Query } from '@/lib/d1';
 import { deleteFromR2 } from '@/lib/r2';
-import { notifyWaitlist } from '@/lib/bookings';
+import { releaseUserBookings } from '@/lib/bookings';
 
 // POST /api/user/delete-account
 // Soft-delete: scrub PII and archive the user's listings, but keep the row so
@@ -77,20 +76,9 @@ export async function POST(req: NextRequest) {
 
   await d1Query(`UPDATE listings SET status = 'archived' WHERE landlord_id = ?`, [uid]);
 
-  // Open bookings by or for this user must not keep a room on hold forever.
-  const held = await d1Query<{ id: string; listing_id: string }>(
-    "SELECT id, listing_id FROM bookings WHERE student_id = ? AND status = 'accepted'", [uid]
-  );
-  const now = Date.now();
-  await d1Query(
-    `UPDATE bookings SET status = 'cancelled', updated_at = ?
-     WHERE status IN ('pending', 'accepted')
-       AND (student_id = ? OR listing_id IN (SELECT id FROM listings WHERE landlord_id = ?))`,
-    [now, uid, uid]
-  );
-  // A student who held a room left: the waitlisted students get it back.
-  for (const b of held) await notifyWaitlist(b.listing_id, b.id, 'released', now);
-  if (held.length) revalidateTag('listings', { expire: 0 }); // the room shows in search again
+  // Open bookings by or for this user must not keep a room on hold forever;
+  // a room they held goes back to the waitlist.
+  await releaseUserBookings(uid, uid, Date.now());
 
   await adminAuth.deleteUser(uid);
 

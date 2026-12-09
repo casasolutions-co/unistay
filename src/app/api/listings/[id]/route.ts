@@ -6,7 +6,7 @@ import { getSignedUrl } from '@/lib/r2'
 import { cityCoords } from '@/lib/city-coords'
 import { adminAuth } from '@/lib/firebase-admin'
 import { getAppSetting } from '@/lib/settings'
-import { closeBookingsOnRent } from '@/lib/bookings'
+import { closeBookingsOnRent, closeBookingsForListing } from '@/lib/bookings'
 
 function bearerUid(req: NextRequest): Promise<string | null> {
   const authHeader = req.headers.get('authorization') ?? ''
@@ -300,7 +300,9 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     }
     const now = Date.now()
     await d1Query('UPDATE listings SET status = ?, updated_at = ? WHERE id = ?', [status, now, id])
-    if (status === 'rented') await closeBookingsOnRent(id, now)
+    if (status === 'rented') await closeBookingsOnRent(id, uid, now)
+    // Unpublished: nobody can book it any more, so open requests are closed.
+    if (status === 'draft') await closeBookingsForListing(id, uid, now)
     revalidateTag('listings', { expire: 0 })
     return NextResponse.json({ ok: true })
   }

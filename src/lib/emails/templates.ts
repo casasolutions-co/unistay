@@ -145,7 +145,7 @@ export function bookingStatusEmail(opts: {
 // Booking ended without a landlord decision: the student withdrew, the host
 // cancelled an accepted booking, or the room was rented to someone else.
 // Also tells other applicants when the room is reserved for someone else or freed again.
-export type BookingClosedReason = 'withdrawn' | 'host_cancelled' | 'rented' | 'reserved' | 'released';
+export type BookingClosedReason = 'withdrawn' | 'host_cancelled' | 'rented' | 'reserved' | 'released' | 'unavailable';
 
 export function bookingClosedEmail(opts: {
   name?: string | null;
@@ -175,6 +175,11 @@ export function bookingClosedEmail(opts: {
     reserved: {
       heading: 'You’re on the waitlist',
       body: `the host reserved ${title} for another student. Your request stays open, and we’ll email you if the room becomes available again.`,
+      cta: ['Browse listings', `${APP_URL}/search`],
+    },
+    unavailable: {
+      heading: 'This listing is no longer available',
+      body: `${title} is no longer available, so your booking request was closed. Keep browsing — there are other listings that might fit.`,
       cta: ['Browse listings', `${APP_URL}/search`],
     },
     released: {
