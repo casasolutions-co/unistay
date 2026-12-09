@@ -36,8 +36,9 @@ function normalizeListing(raw: any): PropertyCardListing {
     beds: raw.beds,
     price: raw.price,
     badge: raw.badge,
-    avail: raw.avail,
-    now: !!raw.now,
+    // Reserved for another student: still shown, so they know why they can't request it.
+    avail: raw.held ? 'Reserved · unavailable for now' : raw.avail,
+    now: !raw.held && !!raw.now,
     incl: !!raw.incl,
     coverPhoto: raw.coverPhoto ?? raw.photos?.[0]?.url ?? null,
   };

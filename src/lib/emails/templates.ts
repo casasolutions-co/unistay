@@ -110,9 +110,21 @@ export function bookingRequestEmail(opts: {
 export function bookingStatusEmail(opts: {
   studentName?: string | null;
   listingTitle: string;
-  status: 'accepted' | 'declined';
+  status: 'accepted' | 'declined' | 'confirmed';
 }): EmailPayload {
   const studentName = opts.studentName?.trim() || 'there';
+  if (opts.status === 'confirmed') {
+    return {
+      subject: `Booking confirmed: ${opts.listingTitle}`,
+      html: wrapEmail({
+        preheader: `Your booking for ${opts.listingTitle} is confirmed.`,
+        heading: 'Your booking is confirmed',
+        bodyHtml: `<p>Hi ${esc(studentName)}, the host confirmed your booking for <strong>${esc(opts.listingTitle)}</strong>. You're all set.</p>`,
+        ctaLabel: 'View in Messages',
+        ctaUrl: `${APP_URL}/messages`,
+      }),
+    };
+  }
   const accepted = opts.status === 'accepted';
   return {
     subject: accepted ? `Booking accepted: ${opts.listingTitle}` : `Booking update: ${opts.listingTitle}`,
@@ -122,7 +134,7 @@ export function bookingStatusEmail(opts: {
         : `Your booking request for ${opts.listingTitle} was declined.`,
       heading: accepted ? 'Your booking request was accepted' : 'Your booking request was declined',
       bodyHtml: accepted
-        ? `<p>Hi ${esc(studentName)}, good news — your booking request for <strong>${esc(opts.listingTitle)}</strong> was accepted. Head to Messages to sort out next steps with the host.</p>`
+        ? `<p>Hi ${esc(studentName)}, good news — the host reserved <strong>${esc(opts.listingTitle)}</strong> for you. Head to Messages to sort out the contract and payment with the host.</p>`
         : `<p>Hi ${esc(studentName)}, the host declined your booking request for <strong>${esc(opts.listingTitle)}</strong>. Keep browsing — there are other listings that might be a better fit.</p>`,
       ctaLabel: accepted ? 'View in Messages' : 'Browse listings',
       ctaUrl: accepted ? `${APP_URL}/messages` : `${APP_URL}/search`,
@@ -132,7 +144,8 @@ export function bookingStatusEmail(opts: {
 
 // Booking ended without a landlord decision: the student withdrew, the host
 // cancelled an accepted booking, or the room was rented to someone else.
-export type BookingClosedReason = 'withdrawn' | 'host_cancelled' | 'rented';
+// Also tells other applicants when the room is reserved for someone else or freed again.
+export type BookingClosedReason = 'withdrawn' | 'host_cancelled' | 'rented' | 'reserved' | 'released';
 
 export function bookingClosedEmail(opts: {
   name?: string | null;
@@ -158,6 +171,16 @@ export function bookingClosedEmail(opts: {
       heading: 'This room has been rented',
       body: `${title} has been rented to someone else, so your booking request was closed. Keep browsing — there are other listings that might fit.`,
       cta: ['Browse listings', `${APP_URL}/search`],
+    },
+    reserved: {
+      heading: 'You’re on the waitlist',
+      body: `the host reserved ${title} for another student. Your request stays open, and we’ll email you if the room becomes available again.`,
+      cta: ['Browse listings', `${APP_URL}/search`],
+    },
+    released: {
+      heading: 'The room is available again',
+      body: `${title} is available again, and your booking request is back with the host.`,
+      cta: ['View in Messages', `${APP_URL}/messages`],
     },
   }[opts.reason];
   return {

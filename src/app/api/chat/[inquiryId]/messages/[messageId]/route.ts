@@ -5,14 +5,18 @@ import { d1Query } from '@/lib/d1';
 import { bearerToken, verifyParticipant, bumpInquiryAndNotify, resolveRecipient } from '@/lib/chat';
 import { sendEmail } from '@/lib/email';
 import { bookingStatusEmail, bookingClosedEmail } from '@/lib/emails/templates';
+import { notifyWaitlist, closeBookingsOnRent } from '@/lib/bookings';
 
 const RESPONDABLE_TYPES = ['booking', 'viewing', 'viewing_times'];
 
 // Booking moves: target status → statuses it may come from. The booking card
 // is sent by the student, so the card's recipient is the landlord.
+// accepted always reserves the room (hidden from search, others waitlisted);
+// confirmed marks the listing rented and closes the other requests.
 const LANDLORD_MOVES: Record<string, string[]> = {
   accepted: ['pending'],
   declined: ['pending'],
+  confirmed: ['accepted'],
   cancelled: ['accepted'],          // release the room
 };
 const STUDENT_MOVES: Record<string, string[]> = {
@@ -92,8 +96,10 @@ export async function PATCH(
     if (!from) {
       return NextResponse.json({ error: 'That action is not allowed on this booking.' }, { status: 400 });
     }
-    // "Provider holds room?" — only meaningful on accept.
-    const roomHeld = status === 'accepted' && payload.hold === true ? 1 : 0;
+    const roomHeld = status === 'accepted' ? 1 : 0;
+    const [before] = await d1Query<{ status: string; listing_id: string }>(
+      'SELECT status, listing_id FROM bookings WHERE id = ?', [messageId]
+    );
     let updated: { id: string }[];
     try {
       updated = await d1Query<{ id: string }>(
@@ -114,10 +120,24 @@ export async function PATCH(
       return NextResponse.json({ error: 'This booking has already changed. Refresh to see its status.' }, { status: 409 });
     }
     updatedMetadata = JSON.stringify({ ...meta, status, room_held: roomHeld });
-    // Search is cached; a hold placed or released must show up there right away.
-    if (roomHeld || status === 'cancelled') revalidateTag('listings', { expire: 0 });
+    let reservedFor = '';
+    if (status === 'accepted') {
+      const [student] = await d1Query<{ name: string | null }>(
+        'SELECT u.name FROM bookings b JOIN users u ON u.id = b.student_id WHERE b.id = ?', [messageId]
+      );
+      reservedFor = student?.name?.trim().split(' ')[0] ?? '';
+      await notifyWaitlist(before.listing_id, messageId, 'reserved', now);
+    } else if (status === 'cancelled' && before.status === 'accepted') {
+      await notifyWaitlist(before.listing_id, messageId, 'released', now);
+    } else if (status === 'confirmed') {
+      await d1Query("UPDATE listings SET status = 'rented', updated_at = ? WHERE id = ? AND status = 'published'", [now, before.listing_id]);
+      await closeBookingsOnRent(before.listing_id, now);
+    }
+    // Search is cached; a hold placed or released, or a room rented, must show up there right away.
+    if (status !== 'declined') revalidateTag('listings', { expire: 0 });
     confirmationBody =
-      status === 'accepted' ? `Booking request accepted ✓${roomHeld ? ' — room on hold' : ''}`
+      status === 'accepted' ? `Room reserved${reservedFor ? ` for ${reservedFor}` : ''} · awaiting contract`
+      : status === 'confirmed' ? 'Booking confirmed ✓ · room marked as rented'
       : status === 'declined' ? 'Booking request declined'
       : isSender ? 'Booking request withdrawn'
       : 'Booking cancelled by the host — the room is available again';

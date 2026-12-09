@@ -378,7 +378,7 @@ function ListingRef({
   );
 }
 
-type RespondStatus = "accepted" | "declined" | "cancelled";
+type RespondStatus = "accepted" | "declined" | "cancelled" | "confirmed";
 
 function CardActions({
   status,
@@ -416,38 +416,72 @@ const statusText = (color: string, text: string) => (
 
 // Booking card actions. The card is sent by the student, so the recipient is
 // the landlord. Live status comes from the bookings table (see chat GET).
+// Flow: pending → Reserve room (accepted, hidden from search, others waitlisted)
+// → contract & payment in this chat → Confirm booking (listing rented).
 function BookingActions({
   status,
-  roomHeld,
+  waitlisted,
   isLandlord,
+  otherName,
+  moveIn,
+  price,
+  deposit,
   onRespond,
 }: {
   status?: string;
-  roomHeld: boolean;
+  waitlisted: boolean;
   isLandlord: boolean;
-  onRespond: (status: RespondStatus, hold?: boolean) => void;
+  otherName: string;
+  moveIn?: string;
+  price?: number;
+  deposit?: number;
+  onRespond: (status: RespondStatus) => void;
 }) {
   const cancel = (
     <button className={styles.declineBtn} onClick={() => onRespond("cancelled")}>
       {isLandlord ? "Cancel booking" : "Withdraw"}
     </button>
   );
+  const hint = (text: string) => <p style={{ margin: "0 0 8px", fontSize: 12.5, lineHeight: 1.45, color: "#5b556b" }}>{text}</p>;
   if (status === "pending" || !status) {
+    if (waitlisted) {
+      return (
+        <div>
+          {hint(isLandlord
+            ? "You reserved this room for another student. Cancel that booking to reserve it for this one."
+            : "The room is reserved for another student. Your request stays open in case it falls through.")}
+          <div className={styles.cardActions}>
+            {statusText("#92400e", "On waitlist")}
+            {isLandlord
+              ? <button className={styles.declineBtn} onClick={() => onRespond("declined")}>Decline</button>
+              : cancel}
+          </div>
+        </div>
+      );
+    }
     return isLandlord ? (
-      <div className={styles.cardActions}>
-        <button className={styles.declineBtn} onClick={() => onRespond("declined")}>Decline</button>
-        <button className={styles.declineBtn} onClick={() => onRespond("accepted", false)}>Accept</button>
-        <button className={styles.acceptBtn} onClick={() => onRespond("accepted", true)}>Accept & hold room</button>
+      <div>
+        {hint("Questions? Ask here first. Reserve room hides the listing from search while you sort out the contract.")}
+        <div className={styles.cardActions}>
+          <button className={styles.declineBtn} onClick={() => onRespond("declined")}>Decline</button>
+          <button className={styles.acceptBtn} onClick={() => onRespond("accepted")}>Reserve room</button>
+        </div>
       </div>
     ) : (
-      <div className={styles.cardActions}>{statusText("#9a94a8", "Awaiting response")}{cancel}</div>
+      <div className={styles.cardActions}>{statusText("#9a94a8", "Awaiting host")}{cancel}</div>
     );
   }
   if (status === "accepted") {
     return (
-      <div className={styles.cardActions}>
-        {statusText("#1f8a5b", roomHeld ? "Accepted ✓ · room on hold" : "Accepted ✓")}
-        {cancel}
+      <div>
+        {hint(isLandlord
+          ? `Reserved for ${otherName}${moveIn ? `, moving in ${moveIn}` : ""}. The listing is hidden from search and other requests are on the waitlist. Send the contract here, and confirm once it's signed and paid.`
+          : `${otherName} reserved this room for you${moveIn ? ` from ${moveIn}` : ""}. Other students can't see or request it while you finish up here in the chat: the rental contract, then the deposit${deposit ? ` (€${deposit})` : ""} and first rent${price ? ` (€${price})` : ""}. ${otherName} confirms the booking once that's done.`)}
+        <div className={styles.cardActions}>
+          {statusText("#5b21b6", isLandlord ? `Reserved for ${otherName}` : "Reserved for you")}
+          {cancel}
+          {isLandlord && <button className={styles.acceptBtn} onClick={() => onRespond("confirmed")}>Confirm booking</button>}
+        </div>
       </div>
     );
   }
@@ -465,7 +499,7 @@ function BookingCard({
   msg: ChatMessage;
   thread: InboxThread;
   uid: string;
-  onRespond: (messageId: string, status: RespondStatus, hold?: boolean) => void;
+  onRespond: (messageId: string, status: RespondStatus) => void;
 }) {
   const meta = msg.metadata ? JSON.parse(msg.metadata) : {};
   return (
@@ -499,9 +533,13 @@ function BookingCard({
         </div>
         <BookingActions
           status={meta.status}
-          roomHeld={!!meta.room_held}
+          waitlisted={!!meta.waitlisted}
           isLandlord={msg.sender_id !== uid}
-          onRespond={(status, hold) => onRespond(msg.id, status, hold)}
+          otherName={thread.other_name?.split(" ")[0] || (msg.sender_id !== uid ? "The student" : "The host")}
+          moveIn={meta.move_in}
+          price={meta.price}
+          deposit={meta.deposit}
+          onRespond={(status) => onRespond(msg.id, status)}
         />
       </div>
       <span className={styles.timeIn}>{fmtMsgTime(msg.created_at)}</span>
@@ -518,7 +556,7 @@ function ViewingCard({
   msg: ChatMessage;
   thread: InboxThread;
   uid: string;
-  onRespond: (messageId: string, status: RespondStatus, hold?: boolean) => void;
+  onRespond: (messageId: string, status: RespondStatus) => void;
 }) {
   const meta = msg.metadata ? JSON.parse(msg.metadata) : {};
   return (
@@ -643,7 +681,7 @@ function MessageBubble({
   msg: ChatMessage;
   uid: string;
   thread: InboxThread;
-  onRespond: (messageId: string, status: RespondStatus, hold?: boolean) => void;
+  onRespond: (messageId: string, status: RespondStatus) => void;
   onSelectViewingSlot: (messageId: string, index: number) => void;
 }) {
   const isOut = msg.sender_id === uid;
@@ -884,7 +922,21 @@ export default function MessagesPage() {
         { headers: { Authorization: `Bearer ${freshToken}` } },
       );
       if (!res.ok) return;
-      const { messages: newMsgs } = await res.json();
+      const { messages: newMsgs, bookings } = await res.json();
+      // Booking cards already on screen: pick up status changes made by the other side.
+      if (bookings) {
+        setMessages((prev) => {
+          let changed = false;
+          const next = prev.map((m) => {
+            if (m.msg_type !== "booking" || !bookings[m.id]) return m;
+            const merged = JSON.stringify({ ...(m.metadata ? JSON.parse(m.metadata) : {}), ...bookings[m.id] });
+            if (merged === m.metadata) return m;
+            changed = true;
+            return { ...m, metadata: merged };
+          });
+          return changed ? next : prev;
+        });
+      }
       if (newMsgs?.length) {
         setMessages((prev) => appendUnique(prev, newMsgs));
         lastTsRef.current = newMsgs[newMsgs.length - 1].created_at;
@@ -1053,7 +1105,7 @@ export default function MessagesPage() {
 
   /* ── Respond to a booking/viewing card ── */
   const respondToBooking = useCallback(
-    async (messageId: string, status: RespondStatus, hold?: boolean) => {
+    async (messageId: string, status: RespondStatus) => {
       if (!activeId) return;
       try {
         const freshToken = await authUser?.getIdToken();
@@ -1065,7 +1117,7 @@ export default function MessagesPage() {
               Authorization: `Bearer ${freshToken ?? token}`,
               "Content-Type": "application/json",
             },
-            body: JSON.stringify({ status, hold }),
+            body: JSON.stringify({ status }),
           },
         );
         if (!res.ok) {

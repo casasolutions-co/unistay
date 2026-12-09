@@ -67,26 +67,31 @@ export async function GET(
     );
   }
 
-  return NextResponse.json({ messages: withSignedUrls(await withBookingStatus(messages), inquiryId), uid });
+  const bookings = await bookingStates(inquiryId);
+  return NextResponse.json({ messages: withSignedUrls(withBookingStatus(messages, bookings), inquiryId), uid, bookings });
 }
 
-// Booking cards show the live status from the bookings table, not the
-// snapshot in metadata. A card with no row (duplicate skipped by the
-// migration backfill) shows as cancelled.
-async function withBookingStatus(messages: RawMessage[]) {
-  const ids = messages.filter(m => m.msg_type === 'booking').map(m => m.id);
-  if (!ids.length) return messages;
-  const rows = await d1Query<{ id: string; status: string; room_held: number }>(
-    `SELECT id, status, room_held FROM bookings WHERE id IN (${ids.map(() => '?').join(',')})`,
-    ids
+// Live state of every booking card in the thread, from the bookings table (the
+// metadata snapshot goes stale). waitlisted = still pending while another
+// student has this room reserved. Sent on every poll so open cards update.
+async function bookingStates(inquiryId: string) {
+  const rows = await d1Query<{ id: string; status: string; room_held: number; waitlisted: number }>(
+    `SELECT b.id, b.status, b.room_held,
+       (b.status = 'pending' AND EXISTS (SELECT 1 FROM bookings o WHERE o.listing_id = b.listing_id
+          AND o.id <> b.id AND o.status = 'accepted' AND o.room_held = 1)) AS waitlisted
+     FROM bookings b WHERE b.inquiry_id = ?`,
+    [inquiryId]
   );
-  const byId = new Map(rows.map(r => [r.id, r]));
+  return Object.fromEntries(rows.map(r => [r.id, { status: r.status, room_held: r.room_held, waitlisted: !!r.waitlisted }]));
+}
+
+// A card with no row (duplicate skipped by the migration backfill) shows as cancelled.
+function withBookingStatus(messages: RawMessage[], states: Awaited<ReturnType<typeof bookingStates>>) {
   return messages.map(m => m.msg_type !== 'booking' ? m : {
     ...m,
     metadata: JSON.stringify({
       ...(m.metadata ? JSON.parse(m.metadata) : {}),
-      status: byId.get(m.id)?.status ?? 'cancelled',
-      room_held: byId.get(m.id)?.room_held ?? 0,
+      ...(states[m.id] ?? { status: 'cancelled', room_held: 0, waitlisted: false }),
     }),
   });
 }
