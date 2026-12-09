@@ -1,11 +1,14 @@
 import Link from 'next/link'
-import { getMessageThreads, getThreadMeta, getThreadMessages } from '@/lib/data'
+import { getMessageThreads, getThreadMeta, getThreadMessages, getThreadBookings, canAdminOpenChatFile } from '@/lib/data'
+import BookingActions from '@/components/ui/BookingActions'
+import StatusBadge from '@/components/ui/StatusBadge'
+import { bookingStatus } from '@/lib/utils'
 import { resolveReport, redactMessage, sendMessage, setTicketStatus } from '@/lib/actions'
 import FilterPills from '@/components/ui/FilterPills'
 import ActionBtn, { TriggerBtn } from '@/components/ui/ActionBtn'
 import ReasonModal from '@/components/ui/ReasonModal'
 import { avatarBg, initials } from '@/lib/utils'
-import type { MessageThread, ThreadMessage } from '@/lib/types'
+import type { Booking, MessageThread, ThreadMessage } from '@/lib/types'
 import styles from './page.module.css'
 
 const FILTER_PILLS = [
@@ -131,8 +134,11 @@ function ListingRef({ title, city, rent, listingId }: { title: string | null; ci
   )
 }
 
-function BookingCard({ msg, thread }: { msg: ThreadMessage; thread: MessageThread }) {
+// Live status from the bookings table; on CASA listings the admin is the host and
+// gets the host's buttons, and any reserved room can be released.
+function BookingCard({ msg, thread, booking }: { msg: ThreadMessage; thread: MessageThread; booking?: Booking }) {
   const meta = parseMeta(msg.metadata)
+  const st = booking ? bookingStatus(booking) : null
   return (
     <div className={styles.bookingCard}>
       <div className={styles.bookingCardInner}>
@@ -150,9 +156,9 @@ function BookingCard({ msg, thread }: { msg: ThreadMessage; thread: MessageThrea
             {meta.deposit && ` · deposit €${meta.deposit}`}
           </div>
         </div>
-        <div className={styles.cardActions}>
-          <button className={styles.declineBtn} disabled>Decline</button>
-          <button className={styles.acceptBtn} disabled>Accept &amp; book</button>
+        <div className={styles.cardActions} style={{ justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap' }}>
+          {st ? <StatusBadge label={st.label} bg={st.bg} color={st.color} /> : <StatusBadge label="Cancelled" bg="#f4f2f9" color="#6b6675" />}
+          {booking && <BookingActions booking={booking} />}
         </div>
       </div>
       <span className={styles.timeIn}>{fmtMsgTime(msg.createdAtMs)}</span>
@@ -214,23 +220,33 @@ function ReportedTag({ msg }: { msg: ThreadMessage }) {
   )
 }
 
-function MessageBubble({ msg, thread }: { msg: ThreadMessage; thread: MessageThread }) {
+function MessageBubble({ msg, thread, booking, canOpenFiles }: { msg: ThreadMessage; thread: MessageThread; booking?: Booking; canOpenFiles: boolean }) {
   const isOut = msg.senderRole !== 'student'
 
-  if (msg.msgType === 'booking') return <BookingCard msg={msg} thread={thread} />
+  if (msg.msgType === 'booking') return <BookingCard msg={msg} thread={thread} booking={booking} />
   if (msg.msgType === 'viewing') return <ViewingCard msg={msg} thread={thread} />
 
   if (msg.msgType === 'file') {
     const meta = parseMeta(msg.metadata)
+    // Files open only in conversations the admin hosts (CASA) or that were reported.
+    const key = typeof meta.r2Key === 'string' && canOpenFiles ? meta.r2Key : null
+    const href = key ? `/api/admin-photo?key=${encodeURIComponent(key)}` : undefined
     return (
       <div className={styles.fileCard} style={{ alignSelf: isOut ? 'flex-end' : 'flex-start' }}>
         <div className={styles.fileCardInner}>
-          <div className={styles.fileIcon}><IFile /></div>
-          <div style={{ flex: 1, minWidth: 0 }}>
-            <div className={styles.fileName}>{meta.name ?? msg.body}</div>
-            <div className={styles.fileMeta}>{meta.size ?? ''}</div>
-          </div>
-          <IDownload />
+          <a href={href} target="_blank" rel="noopener noreferrer"
+            style={{ display: 'flex', alignItems: 'center', gap: 'inherit', flex: 1, minWidth: 0, color: 'inherit', textDecoration: 'none', pointerEvents: href ? 'auto' : 'none' }}>
+            <div className={styles.fileIcon}><IFile /></div>
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div className={styles.fileName}>{meta.name ?? msg.body}</div>
+              <div className={styles.fileMeta}>{meta.size ?? ''}{href ? ' · Open' : ' · Private (open only in CASA or reported chats)'}</div>
+            </div>
+          </a>
+          {href && (
+            <a href={`${href}&download=${encodeURIComponent(meta.name ?? 'file')}`} title="Download" aria-label={`Download ${meta.name ?? 'file'}`} style={{ display: 'flex' }}>
+              <IDownload />
+            </a>
+          )}
         </div>
         <span className={styles.timeIn}>{fmtMsgTime(msg.createdAtMs)}</span>
       </div>
@@ -273,7 +289,13 @@ export default async function MessagesPage({
   const { filter = 'all', thread: threadId } = await searchParams
   const threads = await getMessageThreads({ filter })
   const activeThread = threadId ? await getThreadMeta(threadId) : null
-  const messages = activeThread ? await getThreadMessages(activeThread.inquiryId, activeThread.studentId, activeThread.landlordId) : []
+  const [messages, threadBookings, canOpenFiles] = activeThread
+    ? await Promise.all([
+        getThreadMessages(activeThread.inquiryId, activeThread.studentId, activeThread.landlordId),
+        getThreadBookings(activeThread.inquiryId),
+        canAdminOpenChatFile(activeThread.inquiryId),
+      ])
+    : [[], {} as Record<string, Booking>, false]
   const qs = filter !== 'all' ? `filter=${filter}&` : ''
 
   return (
@@ -417,7 +439,7 @@ export default async function MessagesPage({
                           <span className={styles.dateDividerLine} />
                         </div>
                       )}
-                      <MessageBubble msg={msg} thread={activeThread} />
+                      <MessageBubble msg={msg} thread={activeThread} booking={threadBookings[msg.id]} canOpenFiles={canOpenFiles} />
                       <ReportedTag msg={msg} />
                     </div>
                   )

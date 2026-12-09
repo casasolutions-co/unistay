@@ -6,7 +6,9 @@ import {
   _setUserStatus, _setListingStatus, _setDocStatus, _redactMessage,
   _setReportStatus, _setAppSetting, _writeAudit, _deleteCasaListing, _sendMessage, _deleteUserAccount,
   _createFaq, _updateFaq, _deleteFaq, _moveFaq, _setTicketStatus, getThreadMeta, _setLandlordStatus,
+  getBooking,
 } from './data'
+import { userAppBookings, type UserAppBookingCall } from './userApp'
 import { deleteAdminSession, getAdminSession } from './session'
 import { adminAuth } from './firebase-admin'
 import type { FaqCategory } from './types'
@@ -25,6 +27,22 @@ async function adminEmail(): Promise<string> {
 
 async function adminUid(): Promise<string> {
   return (await requireAdmin()).uid
+}
+
+// Booking side effects of a user/listing action. The action itself already
+// happened, so a failure here is logged and noted in the audit log, not thrown.
+async function releaseBookings(call: UserAppBookingCall, email: string, auditAction: string, targetType: string, targetId: string) {
+  const error = await userAppBookings(call)
+  if (error) {
+    console.error('[actions] booking cleanup failed', call, error)
+    await _writeAudit(email, auditAction, targetType, targetId, `Booking cleanup failed: ${error}`)
+  }
+}
+
+function revalidateBookings() {
+  revalidatePath('/bookings')
+  revalidatePath('/messages')
+  revalidatePath('/')
 }
 
 export async function logout() {
@@ -59,6 +77,9 @@ export async function banUser(id: string, reason: string, expiresAt: string | nu
   await adminAuth.updateUser(id, { disabled: true })
   await adminAuth.revokeRefreshTokens(id)
   await _writeAudit(email, 'user.ban', 'user', id, `${reason}${expiresAt ? ` (until ${expiresAt})` : ' (permanent)'}`)
+  // A banned student can't keep a room reserved; requests on a banned host's listings are closed.
+  await releaseBookings({ action: 'release_user', userId: id, actorId: await adminUid() }, email, 'user.ban', 'user', id)
+  revalidateBookings()
   revalidatePath('/users')
   revalidatePath('/')
 }
@@ -97,6 +118,8 @@ export async function rejectLandlord(id: string, note: string) {
 // _deleteUserAccount for exactly what's cascaded. Irreversible.
 export async function deleteUser(id: string) {
   const email = await adminEmail()
+  // Before the rows go: release a room they held and tell the other applicants.
+  await releaseBookings({ action: 'release_user', userId: id, actorId: await adminUid() }, email, 'user.delete', 'user', id)
   await _deleteUserAccount(id)
   // users.id is the Firebase uid — delete the auth account too, or the user can just
   // log back in and the main app's login sync (see src/app/api/auth/sync/route.ts) will
@@ -130,6 +153,8 @@ export async function rejectListing(id: string, reason: string) {
   const email = await adminEmail()
   await _setListingStatus(id, 'rejected', reason)
   await _writeAudit(email, 'listing.reject', 'listing', id, reason)
+  await releaseBookings({ action: 'close_listing', listingId: id, actorId: await adminUid() }, email, 'listing.reject', 'listing', id)
+  revalidateBookings()
   revalidatePath('/listings')
   revalidatePath('/')
 }
@@ -138,12 +163,15 @@ export async function archiveListing(id: string, reason: string) {
   const email = await adminEmail()
   await _setListingStatus(id, 'archived', reason)
   await _writeAudit(email, 'listing.archive', 'listing', id, reason)
+  await releaseBookings({ action: 'close_listing', listingId: id, actorId: await adminUid() }, email, 'listing.archive', 'listing', id)
+  revalidateBookings()
   revalidatePath('/listings')
   revalidatePath('/')
 }
 
 export async function deleteCasaListing(id: string) {
   const email = await adminEmail()
+  await releaseBookings({ action: 'close_listing', listingId: id, actorId: await adminUid() }, email, 'listing.casa_delete', 'listing', id)
   await _deleteCasaListing(id)
   await _writeAudit(email, 'listing.casa_delete', 'listing', id)
   revalidatePath('/listings')
@@ -156,6 +184,40 @@ export async function restoreListing(id: string, wasPublished: boolean) {
   await _writeAudit(email, 'listing.restore', 'listing', id)
   revalidatePath('/listings')
   revalidatePath('/')
+}
+
+// ─── Bookings ──────────────────────────────────────────────────────────────
+
+// These return an error message for the admin, or null when it went through.
+// The admin is the host of listings with no host account (CASA): Reserve room,
+// Decline, Confirm booking, Cancel booking — exactly the host's buttons in the app.
+export async function answerBookingAsHost(bookingId: string, status: 'accepted' | 'declined' | 'confirmed' | 'cancelled'): Promise<string | null> {
+  const email = await adminEmail()
+  const booking = await getBooking(bookingId)
+  if (!booking) return 'Booking not found.'
+  if (!booking.adminHosted) return 'This listing has its own host, who answers its requests. Use Release room for a stuck reservation.'
+  const error = await userAppBookings({ action: 'move', bookingId, status, actorId: await adminUid() })
+  if (error) return error
+  await _writeAudit(email, `booking.${status}`, 'booking', bookingId, booking.listingTitle)
+  revalidateBookings()
+  return null
+}
+
+// Any reserved room: the admin cancels the reservation, e.g. a host who went
+// quiet. The room shows in search again and waitlisted students are told.
+export async function releaseHold(bookingId: string, reason: string): Promise<string | null> {
+  const email = await adminEmail()
+  const booking = await getBooking(bookingId)
+  if (!booking) return 'Booking not found.'
+  if (booking.status !== 'accepted') return 'This room isn’t reserved any more. Refresh to see its status.'
+  const error = await userAppBookings({
+    action: 'move', bookingId, status: 'cancelled', actorId: await adminUid(),
+    note: `UniStay support released this reservation: ${reason}`,
+  })
+  if (error) return error
+  await _writeAudit(email, 'booking.release', 'booking', bookingId, reason)
+  revalidateBookings()
+  return null
 }
 
 // ─── Documents ─────────────────────────────────────────────────────────────

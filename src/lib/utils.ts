@@ -1,4 +1,4 @@
-import type { UserStatus, ListingStatus, DocStatus, LandlordStatus } from './types'
+import type { UserStatus, ListingStatus, DocStatus, LandlordStatus, Booking } from './types'
 
 const AVATAR_COLORS = [
   'linear-gradient(135deg,#7c3aed,#4a1d95)',
@@ -92,4 +92,21 @@ export function faqStatus(published: boolean) {
   return published
     ? { label: 'Published', bg: '#eafaf2', color: '#1f8a5b' }
     : { label: 'Draft',     bg: '#f4f2f9', color: '#6b6675' }
+}
+
+export function bookingStatus(b: Pick<Booking, 'status' | 'waitlisted' | 'stale' | 'studentName'>) {
+  if (b.status === 'pending' && b.waitlisted) return { label: 'On waitlist', bg: '#fff3d6', color: '#92660b' }
+  if (b.status === 'accepted') {
+    const first = b.studentName.split(' ')[0]
+    return b.stale
+      ? { label: `Reserved for ${first} · stale`, bg: '#fdecec', color: '#b91c1c' }
+      : { label: `Reserved for ${first}`, bg: '#f3effe', color: '#6d28d9' }
+  }
+  const map = {
+    pending:   { label: 'Awaiting host', bg: '#f4f2f9', color: '#4a4654' },
+    confirmed: { label: 'Confirmed',     bg: '#eafaf2', color: '#1f8a5b' },
+    declined:  { label: 'Declined',      bg: '#fdecec', color: '#b91c1c' },
+    cancelled: { label: 'Cancelled',     bg: '#f4f2f9', color: '#6b6675' },
+  } as const
+  return map[b.status]
 }

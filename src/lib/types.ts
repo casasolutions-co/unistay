@@ -186,6 +186,38 @@ export interface DashboardCounts {
   documents: number
   reports: number
   landlordRequests: number
+  /** CASA requests waiting on the admin (as host) + rooms reserved too long. */
+  bookings: number
+}
+
+export type BookingStatus = 'pending' | 'accepted' | 'confirmed' | 'declined' | 'cancelled'
+
+export interface Booking {
+  id: string
+  inquiryId: string
+  listingId: string
+  listingTitle: string
+  listingCity: string | null
+  studentId: string
+  studentName: string
+  hostName: string
+  /** No host account (CASA): the admin answers the request. */
+  adminHosted: boolean
+  status: BookingStatus
+  roomHeld: boolean
+  /** Pending while another student has the room reserved. */
+  waitlisted: boolean
+  /** Other open requests for the same room. */
+  othersWaiting: number
+  moveIn: string | null
+  moveOut: string | null
+  price: number | null
+  deposit: number | null
+  requested: string
+  changed: string
+  /** Reserved longer than STALE_HOLD_DAYS without being confirmed. */
+  stale: boolean
+  reservedDays: number | null
 }
 
 // Fixed app-level enum — matches the 4 category chips hardcoded in the

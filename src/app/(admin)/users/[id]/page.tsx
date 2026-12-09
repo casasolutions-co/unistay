@@ -1,6 +1,6 @@
 import { notFound } from 'next/navigation'
 import Link from 'next/link'
-import { getUser, getDocsByUser, getListingsByHost, getMessagesByUser, getUserActivity, getLandlordApplicationForUser } from '@/lib/data'
+import { getUser, getDocsByUser, getListingsByHost, getMessagesByUser, getUserActivity, getLandlordApplicationForUser, getBookingsByUser } from '@/lib/data'
 import { verifyUser, rejectUser, banUser, unbanUser, deleteUser, approveDoc, rejectDoc, approveLandlord, rejectLandlord } from '@/lib/actions'
 import Avatar from '@/components/ui/Avatar'
 import StatusBadge from '@/components/ui/StatusBadge'
@@ -9,7 +9,7 @@ import UserRowActions from '../UserRowActions'
 import DocRowActions from '../../documents/DocRowActions'
 import LandlordRowActions from '../../landlord-requests/LandlordRowActions'
 import { LandlordAnswersFull } from '../../landlord-requests/LandlordAnswers'
-import { userStatus, listingStatus, docStatus, landlordStatus, thumbBg, OCC_LABEL } from '@/lib/utils'
+import { userStatus, listingStatus, docStatus, landlordStatus, bookingStatus, thumbBg, OCC_LABEL } from '@/lib/utils'
 
 const OCC_HEADING = { student: 'Studies', professional: 'Work', landlord: 'Renting out' } as const
 const MGMT: Record<string, string> = { private: 'Private owner', agency: 'Agency', company: 'Company' }
@@ -37,12 +37,13 @@ export default async function UserDetailPage({ params }: { params: Promise<{ id:
   const user = await getUser(id)
   if (!user) notFound()
 
-  const [docs, listings, userMessages, activity, landlord] = await Promise.all([
+  const [docs, listings, userMessages, activity, landlord, bookings] = await Promise.all([
     getDocsByUser(id),
     getListingsByHost(id),
     getMessagesByUser(id),
     getUserActivity(id),
     getLandlordApplicationForUser(id),
+    getBookingsByUser(id),
   ])
   const st = userStatus(user.status)
   const p = user.profile
@@ -236,6 +237,26 @@ export default async function UserDetailPage({ params }: { params: Promise<{ id:
                     <div style={{ fontSize: 12, fontWeight: 600, color: '#9a94a8' }}>{l.location} · {l.price}</div>
                   </div>
                   <StatusBadge label={ls.label} bg={ls.bg} color={ls.color} />
+                </Link>
+              )
+            })}
+          </div>
+
+          {/* Bookings: requests they sent, and requests on their listings */}
+          <div style={{ background: '#fff', border: '1px solid #ece8f3', borderRadius: 18, boxShadow: '0 1px 3px rgba(34,18,68,.05)', overflow: 'hidden' }}>
+            <div style={{ padding: '16px 20px', borderBottom: '1px solid #f1eef7', fontFamily: 'var(--font-bricolage)', fontWeight: 700, fontSize: 15 }}>Bookings ({bookings.length})</div>
+            {bookings.length === 0 && <div style={{ padding: 20, fontSize: 13, fontWeight: 600, color: '#b0aabf' }}>No booking requests.</div>}
+            {bookings.map(b => {
+              const bs = bookingStatus(b)
+              return (
+                <Link key={b.id} href={`/messages?thread=${b.inquiryId}`} style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '12px 20px', borderBottom: '1px solid #f5f2fa', textDecoration: 'none' }}>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ fontSize: 13.5, fontWeight: 700, color: '#1c1530' }}>{b.listingTitle}</div>
+                    <div style={{ fontSize: 12, fontWeight: 600, color: '#9a94a8' }}>
+                      {b.studentId === id ? `Requested by them · host ${b.hostName}` : `From ${b.studentName}`} · {b.changed}
+                    </div>
+                  </div>
+                  <StatusBadge label={bs.label} bg={bs.bg} color={bs.color} />
                 </Link>
               )
             })}

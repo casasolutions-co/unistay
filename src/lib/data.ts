@@ -1,5 +1,5 @@
 import { d1All, d1First, d1Run, nowSeconds, relativeTime, toMs } from './d1'
-import type { User, UserProfile, Listing, Message, MessageThread, ThreadMessage, Document, Report, AppSetting, AuditLogEntry, DashboardCounts, Faq, FaqCategory, LandlordApplication, LandlordAnswers, LandlordStatus } from './types'
+import type { User, UserProfile, Listing, Message, MessageThread, ThreadMessage, Document, Report, AppSetting, AuditLogEntry, DashboardCounts, Faq, FaqCategory, LandlordApplication, LandlordAnswers, LandlordStatus, Booking, BookingStatus } from './types'
 import { findStaticListing } from './staticListings'
 import { deletePhoto } from './r2'
 import { refreshUserAppListings } from './userApp'
@@ -227,6 +227,13 @@ async function reportSummary(targetType: string, targetId: string): Promise<stri
     const row = await d1First<{ name: string | null }>(`SELECT name FROM users WHERE id = ?`, [targetId])
     return row?.name ?? targetId
   }
+  if (targetType === 'booking') {
+    const row = await d1First<{ title: string | null; name: string | null }>(
+      `SELECT l.title, u.name FROM bookings b LEFT JOIN listings l ON l.id = b.listing_id LEFT JOIN users u ON u.id = b.student_id WHERE b.id = ?`,
+      [targetId]
+    )
+    return row ? `${row.name ?? '(deleted student)'} · ${row.title ?? 'listing'}` : targetId
+  }
   if (targetType === 'verification_doc') {
     const row = await d1First<{ name: string | null }>(
       `SELECT u.name FROM user_documents v JOIN users u ON u.id = v.user_id WHERE v.id = ?`,
@@ -249,6 +256,10 @@ async function reportHref(targetType: string, targetId: string): Promise<string>
     const row = await d1First<{ user_id: string }>(`SELECT user_id FROM user_documents WHERE id = ?`, [targetId])
     return row ? `/users/${row.user_id}` : '/documents'
   }
+  if (targetType === 'booking') {
+    const row = await d1First<{ inquiry_id: string }>(`SELECT inquiry_id FROM bookings WHERE id = ?`, [targetId])
+    return row ? `/messages?thread=${row.inquiry_id}` : '/bookings'
+  }
   if (targetType === 'setting') return '/settings'
   if (targetType === 'faq') return '/faqs'
   return '#'
@@ -270,13 +281,14 @@ const MESSAGE_SELECT = `
 // ─── Query functions ───────────────────────────────────────────────────────────
 
 export async function getDashboardCounts(): Promise<DashboardCounts> {
-  const [users, listings, messages, documents, reports, landlordRequests] = await Promise.all([
+  const [users, listings, messages, documents, reports, landlordRequests, bookings] = await Promise.all([
     d1First<{ n: number }>(`SELECT COUNT(*) as n FROM users WHERE verification_status IN ('unverified','pending')`),
     d1First<{ n: number }>(`SELECT COUNT(*) as n FROM listings WHERE status = 'pending_review'`),
     d1First<{ n: number }>(`SELECT COUNT(*) as n FROM reports WHERE target_type = 'message' AND status = 'open'`),
     d1First<{ n: number }>(`SELECT COUNT(*) as n FROM user_documents WHERE status = 'pending'`),
     d1First<{ n: number }>(`SELECT COUNT(*) as n FROM reports WHERE status = 'open'`),
     d1First<{ n: number }>(`SELECT COUNT(*) as n FROM users WHERE landlord_status = 'pending'`),
+    d1First<{ n: number }>(`SELECT COUNT(*) as n FROM bookings b LEFT JOIN listings l ON l.id = b.listing_id WHERE ${BOOKING_NEEDS_ADMIN}`, [staleCutoffMs()]),
   ])
   return {
     users: users?.n ?? 0,
@@ -285,6 +297,7 @@ export async function getDashboardCounts(): Promise<DashboardCounts> {
     documents: documents?.n ?? 0,
     reports: reports?.n ?? 0,
     landlordRequests: landlordRequests?.n ?? 0,
+    bookings: bookings?.n ?? 0,
   }
 }
 
@@ -959,6 +972,13 @@ export async function _deleteUserAccount(userId: string): Promise<void> {
   }
   await d1Run(`DELETE FROM reports WHERE target_type = 'user' AND target_id = ?`, [userId])
 
+  // Booking rows point at the inquiries and the user (FKs), so they go first.
+  // Holds were already released and other applicants told (actions.deleteUser).
+  if (inquiryIds.length) {
+    await d1Run(`DELETE FROM bookings WHERE inquiry_id IN (${inClause(inquiryIds.length)})`, inquiryIds)
+  }
+  await d1Run(`DELETE FROM bookings WHERE student_id = ?`, [userId])
+
   // Conversations — both the messages and the inquiry rows they belong to.
   if (inquiryIds.length) {
     await d1Run(`DELETE FROM messages WHERE inquiry_id IN (${inClause(inquiryIds.length)})`, inquiryIds)
@@ -1212,4 +1232,126 @@ export async function updateListing(id: string, input: CasaListingInput) {
   }
 
   await refreshUserAppListings()
+}
+
+// ─── Bookings ──────────────────────────────────────────────────────────────
+
+/** A reservation older than this without Confirm booking gets flagged. */
+export const STALE_HOLD_DAYS = 14
+const DAY_MS = 86_400_000
+// bookings.* timestamps are ms (written by the student app with Date.now()).
+function staleCutoffMs() {
+  return Date.now() - STALE_HOLD_DAYS * DAY_MS
+}
+
+// Needs the admin: a request on a listing with no host account (the admin is the
+// host), or a room reserved too long. Takes the stale cutoff as its one param.
+const BOOKING_NEEDS_ADMIN = `(
+  (l.landlord_id IS NULL AND b.status IN ('pending', 'accepted'))
+  OR (b.status = 'accepted' AND b.updated_at < ?)
+)`
+
+const BOOKING_FILTERS: Record<string, string> = {
+  attention: BOOKING_NEEDS_ADMIN,
+  open: `b.status IN ('pending', 'accepted')`,
+  reserved: `b.status = 'accepted'`,
+  stale: `b.status = 'accepted' AND b.updated_at < ?`,
+  casa: `l.landlord_id IS NULL AND b.status IN ('pending', 'accepted')`,
+  closed: `b.status IN ('confirmed', 'declined', 'cancelled')`,
+  all: `1 = 1`,
+}
+
+interface BookingRow {
+  id: string; inquiry_id: string; listing_id: string; student_id: string
+  status: string; room_held: number; move_in: string | null; move_out: string | null
+  price: number | null; deposit: number | null; created_at: number; updated_at: number
+  title: string | null; city: string | null; landlord_id: string | null
+  student_name: string | null; host_name: string | null
+  others_open: number; waitlisted: number
+}
+
+const BOOKING_SELECT = `
+  SELECT b.id, b.inquiry_id, b.listing_id, b.student_id, b.status, b.room_held, b.move_in, b.move_out,
+         b.price, b.deposit, b.created_at, b.updated_at,
+         l.title, l.city, l.landlord_id, su.name AS student_name, lu.name AS host_name,
+         (SELECT COUNT(*) FROM bookings o WHERE o.listing_id = b.listing_id AND o.id <> b.id AND o.status = 'pending') AS others_open,
+         (b.status = 'pending' AND EXISTS (SELECT 1 FROM bookings o WHERE o.listing_id = b.listing_id
+            AND o.id <> b.id AND o.status = 'accepted' AND o.room_held = 1)) AS waitlisted
+  FROM bookings b
+  LEFT JOIN listings l ON l.id = b.listing_id
+  LEFT JOIN users su ON su.id = b.student_id
+  LEFT JOIN users lu ON lu.id = l.landlord_id
+`
+
+function mapBooking(r: BookingRow): Booking {
+  const fallback = r.title ? undefined : findStaticListing(r.listing_id)
+  const reservedDays = r.status === 'accepted' ? Math.floor((Date.now() - r.updated_at) / DAY_MS) : null
+  return {
+    id: r.id,
+    inquiryId: r.inquiry_id,
+    listingId: r.listing_id,
+    listingTitle: r.title ?? fallback?.title ?? `Listing ${r.listing_id}`,
+    listingCity: r.city ?? fallback?.city ?? null,
+    studentId: r.student_id,
+    studentName: r.student_name ?? '(deleted student)',
+    hostName: r.landlord_id ? (r.host_name ?? '(unknown host)') : 'UniStay CASA (you)',
+    adminHosted: !r.landlord_id,
+    status: r.status as BookingStatus,
+    roomHeld: !!r.room_held,
+    waitlisted: !!r.waitlisted,
+    othersWaiting: r.others_open,
+    moveIn: r.move_in,
+    moveOut: r.move_out,
+    price: r.price,
+    deposit: r.deposit,
+    requested: relativeTime(r.created_at),
+    changed: relativeTime(r.updated_at),
+    stale: reservedDays !== null && reservedDays >= STALE_HOLD_DAYS,
+    reservedDays,
+  }
+}
+
+export async function getBookings(opts: { filter?: string; q?: string } = {}): Promise<Booking[]> {
+  const where = BOOKING_FILTERS[opts.filter ?? 'attention'] ?? BOOKING_FILTERS.attention
+  const params: (string | number)[] = where.includes('?') ? [staleCutoffMs()] : []
+  let search = ''
+  if (opts.q) {
+    search = ` AND (l.title LIKE ? OR su.name LIKE ? OR lu.name LIKE ?)`
+    params.push(`%${opts.q}%`, `%${opts.q}%`, `%${opts.q}%`)
+  }
+  const rows = await d1All<BookingRow>(`${BOOKING_SELECT} WHERE ${where}${search} ORDER BY b.updated_at DESC LIMIT 300`, params)
+  return rows.map(mapBooking)
+}
+
+export async function getBooking(id: string): Promise<Booking | null> {
+  const row = await d1First<BookingRow>(`${BOOKING_SELECT} WHERE b.id = ?`, [id])
+  return row ? mapBooking(row) : null
+}
+
+// Live booking state for the cards in one conversation (the card's metadata is a stale snapshot).
+export async function getThreadBookings(inquiryId: string): Promise<Record<string, Booking>> {
+  const rows = await d1All<BookingRow>(`${BOOKING_SELECT} WHERE b.inquiry_id = ?`, [inquiryId])
+  return Object.fromEntries(rows.map(r => [r.id, mapBooking(r)]))
+}
+
+export async function getBookingsByUser(userId: string): Promise<Booking[]> {
+  const rows = await d1All<BookingRow>(
+    `${BOOKING_SELECT} WHERE b.student_id = ? OR l.landlord_id = ? ORDER BY b.updated_at DESC LIMIT 50`, [userId, userId]
+  )
+  return rows.map(mapBooking)
+}
+
+// Chat attachments are private between the two people in a conversation. The
+// admin may open them only where it has a reason to: it hosts the listing
+// (CASA), or someone reported something in that conversation.
+export async function canAdminOpenChatFile(inquiryId: string): Promise<boolean> {
+  const row = await d1First<{ ok: number }>(
+    `SELECT 1 AS ok FROM inquiries i LEFT JOIN listings l ON l.id = i.listing_id
+     WHERE i.id = ? AND (
+       (i.listing_id IS NOT NULL AND l.landlord_id IS NULL)
+       OR EXISTS (SELECT 1 FROM reports r WHERE (r.target_type = 'inquiry' AND r.target_id = i.id)
+            OR (r.target_type = 'message' AND r.target_id IN (SELECT id FROM messages WHERE inquiry_id = i.id))))`,
+    [inquiryId]
+  )
+  return !!row
 }

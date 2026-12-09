@@ -42,3 +42,33 @@ export async function geocodeListingAddress(street: string, postcode: string, ci
     return null
   }
 }
+
+// Booking changes go through the student app's /api/internal/bookings, so the
+// rules (who gets waitlisted, chat notes, emails, search refresh) live in one
+// place: new_unistay src/lib/bookings.ts. Unlike the refresh above this is not
+// best-effort: returns an error message for the admin, or null on success.
+export type UserAppBookingCall =
+  | { action: 'move'; bookingId: string; status: string; actorId: string; note?: string }
+  | { action: 'release_user'; userId: string; actorId: string }
+  | { action: 'close_listing'; listingId: string; actorId: string }
+
+export async function userAppBookings(body: UserAppBookingCall): Promise<string | null> {
+  const secret = process.env.INTERNAL_REVALIDATE_SECRET
+  if (!secret) return 'INTERNAL_REVALIDATE_SECRET is not set, so the admin panel can’t reach the student app.'
+  const base = process.env.USER_APP_URL ?? 'https://app.casasolutions.co'
+  try {
+    const res = await fetch(`${base}/api/internal/bookings`, {
+      method: 'POST',
+      headers: { 'x-internal-secret': secret, 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+      cache: 'no-store',
+      signal: AbortSignal.timeout(25000), // emails + notes to every other applicant
+    })
+    if (res.ok) return null
+    const json = await res.json().catch(() => null) as { error?: string } | null
+    return json?.error ?? `The student app answered ${res.status}.`
+  } catch (err) {
+    console.error('[userApp] bookings call failed', body.action, err)
+    return 'Couldn’t reach the student app in time. Refresh to see whether it went through.'
+  }
+}
