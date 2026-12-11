@@ -80,6 +80,7 @@ interface DocRow {
   user_id: string
   user_name: string | null
   doc_type: string
+  display_name?: string | null // the student's own name for an 'Other document'
   status: string
   rejection_reason: string | null
   created_at: number | null
@@ -195,7 +196,7 @@ function mapDoc(r: DocRow): Document {
     id: r.id,
     userId: r.user_id,
     user: r.user_name ?? '(unknown user)',
-    type: r.doc_type,
+    type: r.display_name || r.doc_type,
     uploaded: relativeTime(r.created_at),
     status: r.status as Document['status'],
     rejectionReason: r.rejection_reason,
@@ -688,6 +689,7 @@ const USER_ACTIVITY: Record<string, { label: string; dot: string }> = {
   'landlord.reject':  { label: 'Landlord rejected',            dot: '#dc2626' },
   'doc.approve':      { label: 'Document approved',            dot: '#16a34a' },
   'doc.reject':       { label: 'Document rejected',            dot: '#dc2626' },
+  'doc.delete':       { label: 'Document deleted',             dot: '#dc2626' },
 }
 
 // Account events plus admin actions on the user and their documents, newest first.
@@ -898,6 +900,20 @@ export async function _setDocStatus(id: string, status: Document['status'], reje
     `UPDATE user_documents SET status = ?, rejection_reason = ?, reviewed_at = ? WHERE id = ?`,
     [status, status === 'rejected' ? rejectionReason : null, nowSeconds(), id]
   )
+}
+
+// Removes the row and its stored file. Returns who it belonged to, so the
+// caller can tell them, or null if it was already gone.
+export async function _deleteDoc(id: string) {
+  const row = await d1First<{ user_id: string; r2_key: string | null; doc_type: string; display_name: string | null; name: string | null; email: string | null }>(
+    `SELECT v.user_id, v.r2_key, v.doc_type, v.display_name, u.name, u.email
+     FROM user_documents v LEFT JOIN users u ON u.id = v.user_id WHERE v.id = ?`,
+    [id]
+  )
+  if (!row) return null
+  await d1Run(`DELETE FROM user_documents WHERE id = ?`, [id])
+  if (row.r2_key) await deletePhoto(row.r2_key)
+  return { userId: row.user_id, name: row.name, email: row.email, title: row.display_name || row.doc_type }
 }
 
 export async function _redactMessage(id: string) {

@@ -3,7 +3,7 @@
 import { revalidatePath } from 'next/cache'
 import { redirect } from 'next/navigation'
 import {
-  _setUserStatus, _setListingStatus, _setDocStatus, _redactMessage,
+  _setUserStatus, _setListingStatus, _setDocStatus, _deleteDoc, _redactMessage,
   _setReportStatus, _setAppSetting, _writeAudit, _deleteCasaListing, _sendMessage, _deleteUserAccount,
   _createFaq, _updateFaq, _deleteFaq, _moveFaq, _setTicketStatus, getThreadMeta, _setLandlordStatus,
   getBooking,
@@ -13,7 +13,7 @@ import { deleteAdminSession, getAdminSession } from './session'
 import { adminAuth } from './firebase-admin'
 import type { FaqCategory } from './types'
 import { sendEmail } from './email/send'
-import { supportTicketReplyEmail, supportTicketResolvedEmail } from './email/templates'
+import { supportTicketReplyEmail, supportTicketResolvedEmail, documentDeletedEmail } from './email/templates'
 
 async function requireAdmin() {
   const session = await getAdminSession()
@@ -234,6 +234,19 @@ export async function rejectDoc(id: string, reason: string) {
   await _setDocStatus(id, 'rejected', reason)
   await _writeAudit(email, 'doc.reject', 'verification_doc', id, reason)
   revalidatePath('/documents')
+}
+
+export async function deleteDoc(id: string, reason: string) {
+  const email = await adminEmail()
+  const doc = await _deleteDoc(id)
+  if (!doc) return
+  await _writeAudit(email, 'doc.delete', 'verification_doc', id, reason || null)
+  revalidatePath('/documents')
+  revalidatePath(`/users/${doc.userId}`)
+  if (doc.email) {
+    await sendEmail(doc.email, documentDeletedEmail({ name: doc.name, title: doc.title, reason }))
+      .catch(err => console.error('Failed to send document deleted email', err))
+  }
 }
 
 // ─── Reports / messages ────────────────────────────────────────────────────

@@ -46,3 +46,28 @@ export function supportTicketResolvedEmail(opts: {
     }),
   }
 }
+
+// --- Documents --------------------------------------------------------------
+
+export function documentDeletedEmail(opts: {
+  name?: string | null
+  title: string
+  reason?: string | null
+}): EmailPayload {
+  const name = opts.name?.trim() || 'there'
+  const reason = opts.reason?.trim()
+  return {
+    subject: `Your document "${opts.title}" was removed`,
+    html: wrapEmail({
+      preheader: `We removed ${opts.title} from your documents.`,
+      heading: 'A document was removed',
+      bodyHtml: `
+        <p>Hi ${esc(name)}, our team removed <strong>${esc(opts.title)}</strong> from your documents.</p>
+        ${reason ? `<p>Reason: ${esc(reason)}</p>` : ''}
+        <p>If you still need to share it, you can upload a new copy from your Documents page.</p>
+      `,
+      ctaLabel: 'Go to my documents',
+      ctaUrl: `${APP_URL}/documents`,
+    }),
+  }
+}

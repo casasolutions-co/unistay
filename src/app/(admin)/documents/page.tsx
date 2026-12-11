@@ -1,6 +1,6 @@
 import Link from 'next/link'
 import { getDocuments, getDocument } from '@/lib/data'
-import { approveDoc, rejectDoc } from '@/lib/actions'
+import { approveDoc, rejectDoc, deleteDoc } from '@/lib/actions'
 import StatusBadge from '@/components/ui/StatusBadge'
 import FilterPills from '@/components/ui/FilterPills'
 import DocModal from '@/components/ui/DocModal'
@@ -78,6 +78,7 @@ export default async function DocumentsPage({
           document={modalDoc}
           onApprove={approveDoc.bind(null, modalDoc.id)}
           onReject={rejectDoc.bind(null, modalDoc.id)}
+          onDelete={deleteDoc.bind(null, modalDoc.id)}
         />
       )}
     </>

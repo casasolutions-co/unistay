@@ -10,13 +10,16 @@ interface DocModalProps {
   document: Document
   onApprove: () => Promise<void>
   onReject: (reason: string) => Promise<void>
+  onDelete: (reason: string) => Promise<void>
 }
 
-export default function DocModal({ document, onApprove, onReject }: DocModalProps) {
+export default function DocModal({ document, onApprove, onReject, onDelete }: DocModalProps) {
   const router = useRouter()
   const [pending, startTransition] = useTransition()
   const [rejecting, setRejecting] = useState(false)
   const [reason, setReason] = useState('')
+  const [deleting, setDeleting] = useState(false)
+  const [deleteReason, setDeleteReason] = useState('')
   const ds = docStatus(document.status)
 
   function close() {
@@ -68,6 +71,32 @@ export default function DocModal({ document, onApprove, onReject }: DocModalProp
           </div>
         )}
 
+        {deleting ? (
+          <div style={{ padding: '0 24px 22px', display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <div style={{ fontSize: 13, fontWeight: 700, color: '#b91c1c', background: '#fdecec', borderRadius: 10, padding: '10px 12px' }}>
+              This permanently deletes the file. {document.user} gets an email saying it was removed.
+            </div>
+            <textarea
+              autoFocus
+              value={deleteReason}
+              onChange={e => setDeleteReason(e.target.value)}
+              placeholder="Reason, shown in the email (optional)…"
+              rows={2}
+              style={{ width: '100%', resize: 'vertical', border: '1.5px solid #ece8f3', borderRadius: 10, padding: '10px 12px', fontFamily: 'inherit', fontSize: 13.5, color: '#1c1530' }}
+            />
+            <div style={{ display: 'flex', gap: 10 }}>
+              <button
+                type="button"
+                disabled={pending}
+                onClick={() => startTransition(async () => { await onDelete(deleteReason.trim()); close() })}
+                style={{ flex: 1, height: 44, border: 'none', borderRadius: 12, background: '#b91c1c', color: '#fff', fontFamily: 'var(--font-bricolage)', fontSize: 14, fontWeight: 700, cursor: pending ? 'default' : 'pointer', opacity: pending ? 0.6 : 1 }}
+              >
+                {pending ? '…' : 'Delete permanently'}
+              </button>
+              <button type="button" onClick={() => setDeleting(false)} style={{ flex: 1, height: 44, border: '1.5px solid #ece8f3', borderRadius: 12, background: '#fff', color: '#1c1530', fontFamily: 'inherit', fontSize: 14, fontWeight: 700, cursor: 'pointer' }}>Cancel</button>
+            </div>
+          </div>
+        ) : (<>
         {/* Footer */}
         {document.status === 'pending' && rejecting && (
           <div style={{ padding: '0 24px 14px' }}>
@@ -119,6 +148,14 @@ export default function DocModal({ document, onApprove, onReject }: DocModalProp
             <button type="button" onClick={close} style={{ flex: 1, height: 44, border: '1.5px solid #ece8f3', borderRadius: 12, background: '#fff', color: '#1c1530', fontFamily: 'inherit', fontSize: 14, fontWeight: 700, cursor: 'pointer' }}>Close</button>
           )}
         </div>
+        {!rejecting && (
+          <div style={{ padding: '0 24px 18px', textAlign: 'center' }}>
+            <button type="button" onClick={() => setDeleting(true)} style={{ border: 'none', background: 'transparent', color: '#b91c1c', fontFamily: 'inherit', fontSize: 13, fontWeight: 700, cursor: 'pointer', padding: '8px 12px' }}>
+              Delete file
+            </button>
+          </div>
+        )}
+        </>)}
       </div>
     </div>
   )
