@@ -26,7 +26,7 @@ export async function GET(req: NextRequest) {
   }
 
   const documents = await d1Query(
-    `SELECT id, doc_type, file_name, size_bytes, created_at
+    `SELECT id, doc_type, display_name, file_name, content_type, size_bytes, created_at, status, rejection_reason
      FROM user_documents WHERE user_id = ? ORDER BY created_at DESC`,
     [uid]
   );
@@ -62,6 +62,13 @@ export async function POST(req: NextRequest) {
   if (!docType || !DOC_TYPES.includes(docType)) {
     return NextResponse.json({ error: 'docType must be one of: ' + DOC_TYPES.join(', ') }, { status: 400 });
   }
+  // "Other document" says nothing on its own, so the student names it.
+  const displayName = docType === 'Other document'
+    ? String(formData.get('displayName') ?? '').trim().slice(0, 60)
+    : null;
+  if (docType === 'Other document' && !displayName) {
+    return NextResponse.json({ error: 'Give your document a name' }, { status: 400 });
+  }
   if (!ALLOWED_TYPES.includes(file.type)) {
     return NextResponse.json({ error: 'Only PDF, JPG or PNG files are allowed' }, { status: 400 });
   }
@@ -92,12 +99,15 @@ export async function POST(req: NextRequest) {
   const now = Date.now();
 
   await d1Query(
-    `INSERT INTO user_documents (id, user_id, doc_type, file_name, r2_key, content_type, size_bytes, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-    [id, uid, docType, file.name, r2Key, sniffed, file.size, now]
+    `INSERT INTO user_documents (id, user_id, doc_type, display_name, file_name, r2_key, content_type, size_bytes, created_at, status)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')`,
+    [id, uid, docType, displayName, file.name, r2Key, sniffed, file.size, now]
   );
 
   return NextResponse.json({
-    document: { id, doc_type: docType, file_name: file.name, size_bytes: file.size, created_at: now },
+    document: {
+      id, doc_type: docType, display_name: displayName, file_name: file.name, content_type: sniffed,
+      size_bytes: file.size, created_at: now, status: 'pending', rejection_reason: null,
+    },
   });
 }

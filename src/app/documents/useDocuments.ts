@@ -7,9 +7,20 @@ import { auth } from '@/lib/firebase';
 export interface DocRecord {
   id: string;
   doc_type: string;
+  display_name: string | null;
   file_name: string;
+  content_type: string;
   size_bytes: number;
   created_at: number;
+  status: string | null; // 'pending' | 'approved' | 'rejected', set by admin review
+  rejection_reason: string | null;
+}
+
+export const OTHER_DOC_TYPE = 'Other document';
+
+/** What the student calls it: their own name for "Other", else the type. */
+export function docTitle(d: DocRecord): string {
+  return d.display_name || d.doc_type;
 }
 
 export const DOC_TYPE_OPTIONS = ['Rental agreement', 'Insurance certificate', 'Proof of address', 'Other document'];
@@ -58,7 +69,7 @@ export function useDocuments() {
     if (token) refresh(token);
   }, [token, refresh]);
 
-  const upload = useCallback(async (file: File, docType: string) => {
+  const upload = useCallback(async (file: File, docType: string, displayName: string) => {
     if (!token) return false;
     setUploading(true);
     setError(null);
@@ -66,6 +77,7 @@ export function useDocuments() {
       const formData = new FormData();
       formData.append('file', file);
       formData.append('docType', docType);
+      if (docType === OTHER_DOC_TYPE) formData.append('displayName', displayName);
       const res = await fetch('/api/user/documents', {
         method: 'POST',
         headers: { Authorization: `Bearer ${token}` },
@@ -99,5 +111,19 @@ export function useDocuments() {
     }
   }, [token]);
 
-  return { user, documents, loading, uploading, error, upload, remove };
+  /** Short-lived link to the file; null if it couldn't be fetched. */
+  const fileUrl = useCallback(async (id: string, download = false): Promise<string | null> => {
+    if (!token) return null;
+    try {
+      const res = await fetch(`/api/user/documents/${id}${download ? '?download=1' : ''}`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!res.ok) return null;
+      return (await res.json()).url ?? null;
+    } catch {
+      return null;
+    }
+  }, [token]);
+
+  return { user, documents, loading, uploading, error, setError, upload, remove, fileUrl };
 }

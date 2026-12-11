@@ -50,6 +50,7 @@ CREATE TABLE IF NOT EXISTS user_documents (
   content_type TEXT NOT NULL,
   size_bytes   INTEGER NOT NULL,
   created_at   INTEGER NOT NULL,
+  display_name TEXT,                       -- only for 'Other document'
   status           TEXT DEFAULT 'pending', -- set by admin review
   rejection_reason TEXT,
   reviewed_at      INTEGER
