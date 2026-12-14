@@ -1,7 +1,10 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  /* config options here */
+  experimental: {
+    // Chat file uploads go through a server action (sendFile); documents may be up to 15 MB.
+    serverActions: { bodySizeLimit: '16mb' },
+  },
 };
 
 export default nextConfig;

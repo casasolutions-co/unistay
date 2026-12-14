@@ -3,7 +3,7 @@ import { getAdminSession } from '@/lib/session'
 import heicConvert from 'heic-convert'
 import { getPhoto, putPhoto } from '@/lib/r2'
 import { shrinkPhoto } from '@/lib/shrink-photo'
-import { canAdminOpenChatFile } from '@/lib/data'
+import { canAdminOpenChatFile, isAdminSentChatFile } from '@/lib/data'
 
 export async function GET(req: NextRequest) {
   const session = await getAdminSession()
@@ -19,8 +19,8 @@ export async function GET(req: NextRequest) {
     return new NextResponse('Invalid key', { status: 400 })
   }
   // Chat attachments (chat/<inquiryId>/<file>) are private to the conversation:
-  // only CASA conversations (the admin is the host) or reported ones.
-  if (key.startsWith('chat/') && !(await canAdminOpenChatFile(key.split('/')[1] ?? ''))) {
+  // only CASA conversations (the admin is the host), reported ones, or files the admin sent.
+  if (key.startsWith('chat/') && !(await canAdminOpenChatFile(key.split('/')[1] ?? '')) && !(await isAdminSentChatFile(key))) {
     return new NextResponse('Forbidden', { status: 403 })
   }
 

@@ -3,7 +3,8 @@ import { getMessageThreads, getThreadMeta, getThreadMessages, getThreadBookings,
 import BookingActions from '@/components/ui/BookingActions'
 import StatusBadge from '@/components/ui/StatusBadge'
 import { bookingStatus } from '@/lib/utils'
-import { resolveReport, redactMessage, sendMessage, setTicketStatus } from '@/lib/actions'
+import { resolveReport, redactMessage, sendMessage, sendFile, setTicketStatus } from '@/lib/actions'
+import AttachButton from './AttachButton'
 import FilterPills from '@/components/ui/FilterPills'
 import ActionBtn, { TriggerBtn } from '@/components/ui/ActionBtn'
 import ReasonModal from '@/components/ui/ReasonModal'
@@ -228,8 +229,8 @@ function MessageBubble({ msg, thread, booking, canOpenFiles }: { msg: ThreadMess
 
   if (msg.msgType === 'file') {
     const meta = parseMeta(msg.metadata)
-    // Files open only in conversations the admin hosts (CASA) or that were reported.
-    const key = typeof meta.r2Key === 'string' && canOpenFiles ? meta.r2Key : null
+    // Files open only in conversations the admin hosts (CASA), that were reported, or that the admin sent.
+    const key = typeof meta.r2Key === 'string' && (canOpenFiles || msg.senderRole === 'admin') ? meta.r2Key : null
     const href = key ? `/api/admin-photo?key=${encodeURIComponent(key)}` : undefined
     return (
       <div className={styles.fileCard} style={{ alignSelf: isOut ? 'flex-end' : 'flex-start' }}>
@@ -448,7 +449,7 @@ export default async function MessagesPage({
 
               <form action={sendMessage.bind(null, activeThread.inquiryId)} className={styles.composer}>
                 <div className={styles.composerRow}>
-                  <button type="button" className={styles.attachBtn} disabled style={{ opacity: 0.5, cursor: 'not-allowed' }} title="Attachments aren't supported from the admin console yet"><IAttach /></button>
+                  <AttachButton sendFile={sendFile.bind(null, activeThread.inquiryId)} className={styles.attachBtn}><IAttach /></AttachButton>
                   <div className={styles.inputWrap}>
                     <input
                       name="body"

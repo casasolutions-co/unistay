@@ -930,6 +930,15 @@ export async function _sendMessage(inquiryId: string, senderId: string, body: st
   )
 }
 
+// Same row shape the student app's /api/chat/[inquiryId]/attachments writes,
+// so both apps render it as the same file card.
+export async function _sendFileMessage(inquiryId: string, senderId: string, metadata: { name: string; size: string; mime: string; r2Key: string; kind: 'photo' | 'document' }) {
+  await d1Run(
+    `INSERT INTO messages (id, inquiry_id, sender_id, body, msg_type, metadata, created_at) VALUES (?, ?, ?, ?, 'file', ?, ?)`,
+    [crypto.randomUUID(), inquiryId, senderId, metadata.name, JSON.stringify(metadata), Date.now()]
+  )
+}
+
 // Support tickets only — reuses inquiries.status ('open'/'resolved'), scoped
 // by type so this can never touch a booking inquiry's 'pending'/'accepted'/'rejected' state.
 export async function _setTicketStatus(inquiryId: string, status: 'open' | 'resolved') {
@@ -1368,6 +1377,18 @@ export async function canAdminOpenChatFile(inquiryId: string): Promise<boolean> 
        OR EXISTS (SELECT 1 FROM reports r WHERE (r.target_type = 'inquiry' AND r.target_id = i.id)
             OR (r.target_type = 'message' AND r.target_id IN (SELECT id FROM messages WHERE inquiry_id = i.id))))`,
     [inquiryId]
+  )
+  return !!row
+}
+
+// A file the admin sent itself (sender is neither the student nor the real
+// landlord) — the admin can always open its own uploads, in any conversation.
+export async function isAdminSentChatFile(key: string): Promise<boolean> {
+  const row = await d1First<{ ok: number }>(
+    `SELECT 1 AS ok FROM messages m JOIN inquiries i ON i.id = m.inquiry_id LEFT JOIN listings l ON l.id = i.listing_id
+     WHERE m.msg_type = 'file' AND json_extract(m.metadata, '$.r2Key') = ?
+       AND m.sender_id != i.student_id AND m.sender_id IS NOT l.landlord_id`,
+    [key]
   )
   return !!row
 }

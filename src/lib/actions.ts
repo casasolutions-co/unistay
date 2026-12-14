@@ -4,13 +4,15 @@ import { revalidatePath } from 'next/cache'
 import { redirect } from 'next/navigation'
 import {
   _setUserStatus, _setListingStatus, _setDocStatus, _deleteDoc, _redactMessage,
-  _setReportStatus, _setAppSetting, _writeAudit, _deleteCasaListing, _sendMessage, _deleteUserAccount,
+  _setReportStatus, _setAppSetting, _writeAudit, _deleteCasaListing, _sendMessage, _sendFileMessage, _deleteUserAccount,
   _createFaq, _updateFaq, _deleteFaq, _moveFaq, _setTicketStatus, getThreadMeta, _setLandlordStatus,
   getBooking,
 } from './data'
 import { userAppBookings, type UserAppBookingCall } from './userApp'
 import { deleteAdminSession, getAdminSession } from './session'
 import { adminAuth } from './firebase-admin'
+import { putPhoto } from './r2'
+import heicConvert from 'heic-convert'
 import type { FaqCategory } from './types'
 import { sendEmail } from './email/send'
 import { supportTicketReplyEmail, supportTicketResolvedEmail, documentDeletedEmail } from './email/templates'
@@ -285,10 +287,72 @@ export async function sendMessage(inquiryId: string, formData: FormData) {
   await _sendMessage(inquiryId, uid ?? email, body)
   await _writeAudit(email, 'message.send', 'inquiry', inquiryId, body)
   revalidatePath('/messages')
+  await emailTicketReply(inquiryId)
+}
 
-  // Best-effort — the message is already sent and persisted above, so a failure
-  // here (thread lookup or the email provider) must never surface as a failed
-  // action and risk the admin retrying/duplicating the reply.
+// Same rules as the student app's chat attachments route.
+const CHAT_PHOTO_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/heic']
+const CHAT_FILE_EXT: Record<string, string> = {
+  'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/heic': 'heic',
+  'application/pdf': 'pdf',
+  'application/msword': 'doc',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document': 'docx',
+}
+
+// Trust the bytes, not the browser's declared type. A zip signature is taken as .docx.
+function sniffChatFile(b: Buffer): string | null {
+  if (b.length >= 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return 'image/jpeg'
+  if (b.length >= 8 && b.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return 'image/png'
+  if (b.length >= 12 && b.subarray(0, 4).toString('ascii') === 'RIFF' && b.subarray(8, 12).toString('ascii') === 'WEBP') return 'image/webp'
+  if (b.length >= 12 && b.subarray(4, 8).toString('ascii') === 'ftyp') return 'image/heic'
+  if (b.length >= 5 && b.subarray(0, 5).toString('ascii') === '%PDF-') return 'application/pdf'
+  if (b.length >= 8 && b.subarray(0, 8).equals(Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]))) return 'application/msword'
+  if (b.length >= 4 && b[0] === 0x50 && b[1] === 0x4b && b[2] === 0x03 && b[3] === 0x04) return 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+  return null
+}
+
+// Returns an error message for the admin instead of throwing, since Next hides
+// thrown server-action messages in production.
+export async function sendFile(inquiryId: string, formData: FormData): Promise<{ error: string } | undefined> {
+  const email = await adminEmail()
+  const uid = await adminUid()
+  const file = formData.get('file')
+  if (!(file instanceof File) || file.size === 0) return { error: 'Choose a file to send.' }
+
+  let buffer = Buffer.from(await file.arrayBuffer())
+  let mime = sniffChatFile(buffer)
+  if (!mime) return { error: 'Only images (JPEG, PNG, WebP, HEIC), PDF and Word documents can be sent.' }
+  const kind = CHAT_PHOTO_TYPES.includes(mime) ? 'photo' : 'document'
+  const maxMb = kind === 'photo' ? 10 : 15
+  if (file.size > maxMb * 1024 * 1024) return { error: `File must be under ${maxMb} MB.` }
+
+  // Browsers can't show HEIC — store JPEG, like the student app does.
+  if (mime === 'image/heic') {
+    try {
+      buffer = Buffer.from(await heicConvert({ buffer, format: 'JPEG', quality: 0.9 }))
+      mime = 'image/jpeg'
+    } catch {
+      return { error: 'Could not process this HEIC photo. Try converting it to JPEG first.' }
+    }
+  }
+
+  const r2Key = `chat/${inquiryId}/${crypto.randomUUID()}.${CHAT_FILE_EXT[mime]}`
+  try {
+    await putPhoto(r2Key, buffer, mime)
+  } catch (err) {
+    console.error('[sendFile] upload failed', err)
+    return { error: 'Upload to storage failed. Please try again.' }
+  }
+  await _sendFileMessage(inquiryId, uid ?? email, { name: file.name, size: `${(file.size / 1024).toFixed(0)} KB`, mime, r2Key, kind })
+  await _writeAudit(email, 'message.send_file', 'inquiry', inquiryId, file.name)
+  revalidatePath('/messages')
+  await emailTicketReply(inquiryId)
+}
+
+// Best-effort — the message is already sent and persisted, so a failure
+// here (thread lookup or the email provider) must never surface as a failed
+// action and risk the admin retrying/duplicating the reply.
+async function emailTicketReply(inquiryId: string) {
   try {
     const thread = await getThreadMeta(inquiryId)
     if (thread?.type === 'support' && thread.studentEmail) {
