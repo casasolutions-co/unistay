@@ -71,3 +71,30 @@ export function documentDeletedEmail(opts: {
     }),
   }
 }
+
+// --- Account, listing and document decisions ----------------------------------
+
+export function noticeEmail(opts: {
+  name?: string | null
+  subject: string
+  heading: string
+  body: string
+  reason?: string | null
+  ctaLabel?: string
+  path?: string
+}): EmailPayload {
+  const name = opts.name?.trim() || 'there'
+  const reason = opts.reason?.trim()
+  return {
+    subject: opts.subject,
+    html: wrapEmail({
+      preheader: opts.body,
+      heading: opts.heading,
+      bodyHtml: `
+        <p>Hi ${esc(name)}, ${esc(opts.body)}</p>
+        ${reason ? `<p>Reason: ${esc(reason)}</p>` : ''}
+      `,
+      ...(opts.ctaLabel && opts.path !== undefined ? { ctaLabel: opts.ctaLabel, ctaUrl: `${APP_URL}${opts.path}` } : {}),
+    }),
+  }
+}

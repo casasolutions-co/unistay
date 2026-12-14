@@ -6,7 +6,7 @@ import {
   _setUserStatus, _setListingStatus, _setDocStatus, _deleteDoc, _redactMessage,
   _setReportStatus, _setAppSetting, _writeAudit, _deleteCasaListing, _sendMessage, _sendFileMessage, _deleteUserAccount,
   _createFaq, _updateFaq, _deleteFaq, _moveFaq, _setTicketStatus, getThreadMeta, _setLandlordStatus,
-  getBooking,
+  getBooking, _userContact, _listingOwner, _studentUnread, getDocument,
 } from './data'
 import { userAppBookings, type UserAppBookingCall } from './userApp'
 import { deleteAdminSession, getAdminSession } from './session'
@@ -15,7 +15,7 @@ import { putPhoto } from './r2'
 import heicConvert from 'heic-convert'
 import type { FaqCategory } from './types'
 import { sendEmail } from './email/send'
-import { supportTicketReplyEmail, supportTicketResolvedEmail, documentDeletedEmail } from './email/templates'
+import { supportTicketReplyEmail, supportTicketResolvedEmail, documentDeletedEmail, noticeEmail } from './email/templates'
 
 async function requireAdmin() {
   const session = await getAdminSession()
@@ -52,12 +52,26 @@ export async function logout() {
   redirect('/login')
 }
 
+// Emails a user about a decision. Best-effort: the decision is already saved.
+type Notice = Omit<Parameters<typeof noticeEmail>[0], 'name'>
+async function tell(to: { email: string | null; name: string | null } | null, notice: Notice) {
+  if (!to?.email) return
+  await sendEmail(to.email, noticeEmail({ name: to.name, ...notice }))
+    .catch(err => console.error('Failed to send notice email', notice.subject, err))
+}
+const tellUser = async (id: string, notice: Notice) => tell(await _userContact(id), notice)
+async function tellListingOwner(id: string, notice: (title: string) => Notice) {
+  const owner = await _listingOwner(id)
+  if (owner) await tell(owner, notice(owner.title || 'your listing'))
+}
+
 // ─── Users ─────────────────────────────────────────────────────────────────
 
 export async function verifyUser(id: string) {
   const email = await adminEmail()
   await _setUserStatus(id, 'verified')
   await _writeAudit(email, 'user.verify', 'user', id)
+  await tellUser(id, { subject: 'Your identity is verified', heading: 'You are verified', body: 'our team verified your identity. You now have full access to CASA.', ctaLabel: 'Open CASA', path: '/' })
   revalidatePath('/users')
   revalidatePath('/')
 }
@@ -66,12 +80,14 @@ export async function rejectUser(id: string, note: string) {
   const email = await adminEmail()
   await _setUserStatus(id, 'rejected', { verificationNote: note })
   await _writeAudit(email, 'user.reject', 'user', id, note)
+  await tellUser(id, { subject: 'We could not verify your identity', heading: 'Verification not approved', body: 'we could not verify your identity. You can try again from your account.', reason: note, ctaLabel: 'Verify again', path: '/verify' })
   revalidatePath('/users')
   revalidatePath('/')
 }
 
 export async function banUser(id: string, reason: string, expiresAt: string | null) {
   const email = await adminEmail()
+  const contact = await _userContact(id)
   await _setUserStatus(id, 'banned', { banReason: reason, banExpiresAt: expiresAt })
   // users.id is the Firebase uid (see src/app/api/auth/sync/route.ts in the student app).
   // Disabling makes Firebase itself refuse every new sign-in; revoking ends existing sessions.
@@ -79,6 +95,7 @@ export async function banUser(id: string, reason: string, expiresAt: string | nu
   await adminAuth.updateUser(id, { disabled: true })
   await adminAuth.revokeRefreshTokens(id)
   await _writeAudit(email, 'user.ban', 'user', id, `${reason}${expiresAt ? ` (until ${expiresAt})` : ' (permanent)'}`)
+  await tell(contact, { subject: 'Your account has been suspended', heading: 'Account suspended', body: expiresAt ? `your account is suspended until ${expiresAt}. Reply to this email if you think this is a mistake.` : 'your account has been suspended. Reply to this email if you think this is a mistake.', reason })
   // A banned student can't keep a room reserved; requests on a banned host's listings are closed.
   await releaseBookings({ action: 'release_user', userId: id, actorId: await adminUid() }, email, 'user.ban', 'user', id)
   revalidateBookings()
@@ -91,6 +108,7 @@ export async function unbanUser(id: string) {
   await _setUserStatus(id, 'verified')
   await adminAuth.updateUser(id, { disabled: false })
   await _writeAudit(email, 'user.unban', 'user', id)
+  await tellUser(id, { subject: 'Your account is active again', heading: 'Welcome back', body: 'your account is active again and you can sign in.', ctaLabel: 'Sign in', path: '/login' })
   revalidatePath('/users')
   revalidatePath('/')
 }
@@ -101,6 +119,7 @@ export async function approveLandlord(id: string) {
   const email = await adminEmail()
   await _setLandlordStatus(id, 'approved', null)
   await _writeAudit(email, 'landlord.approve', 'user', id)
+  await tellUser(id, { subject: 'You are approved as a landlord', heading: 'Landlord application approved', body: 'your landlord application was approved. You can now list your place.', ctaLabel: 'List your place', path: '/list' })
   revalidatePath('/landlord-requests')
   revalidatePath(`/users/${id}`)
   revalidatePath('/')
@@ -110,6 +129,7 @@ export async function rejectLandlord(id: string, note: string) {
   const email = await adminEmail()
   await _setLandlordStatus(id, 'rejected', note)
   await _writeAudit(email, 'landlord.reject', 'user', id, note)
+  await tellUser(id, { subject: 'Your landlord application was not approved', heading: 'Landlord application not approved', body: 'your landlord application was not approved.', reason: note, ctaLabel: 'View application', path: '/list' })
   revalidatePath('/landlord-requests')
   revalidatePath(`/users/${id}`)
   revalidatePath('/')
@@ -120,6 +140,7 @@ export async function rejectLandlord(id: string, note: string) {
 // _deleteUserAccount for exactly what's cascaded. Irreversible.
 export async function deleteUser(id: string) {
   const email = await adminEmail()
+  const contact = await _userContact(id) // read before the row goes
   // Before the rows go: release a room they held and tell the other applicants.
   await releaseBookings({ action: 'release_user', userId: id, actorId: await adminUid() }, email, 'user.delete', 'user', id)
   await _deleteUserAccount(id)
@@ -132,6 +153,7 @@ export async function deleteUser(id: string) {
     if (!(err && typeof err === 'object' && 'code' in err && err.code === 'auth/user-not-found')) throw err
   }
   await _writeAudit(email, 'user.delete', 'user', id)
+  await tell(contact, { subject: 'Your account was deleted', heading: 'Account deleted', body: 'our team deleted your CASA account and its data. Reply to this email if you have questions.' })
   revalidatePath('/users')
   revalidatePath('/listings')
   revalidatePath('/messages')
@@ -147,6 +169,7 @@ export async function approveListing(id: string) {
   const email = await adminEmail()
   await _setListingStatus(id, 'published')
   await _writeAudit(email, 'listing.approve', 'listing', id)
+  await tellListingOwner(id, title => ({ subject: `Your listing is live: ${title}`, heading: 'Listing approved', body: `"${title}" passed review and is now visible to students.`, ctaLabel: 'View listing', path: `/search/${id}` }))
   revalidatePath('/listings')
   revalidatePath('/')
 }
@@ -155,6 +178,7 @@ export async function rejectListing(id: string, reason: string) {
   const email = await adminEmail()
   await _setListingStatus(id, 'rejected', reason)
   await _writeAudit(email, 'listing.reject', 'listing', id, reason)
+  await tellListingOwner(id, title => ({ subject: `Your listing was not approved: ${title}`, heading: 'Listing not approved', body: `"${title}" did not pass review. Edit it and submit it again.`, reason, ctaLabel: 'My listings', path: '/my-listings' }))
   await releaseBookings({ action: 'close_listing', listingId: id, actorId: await adminUid() }, email, 'listing.reject', 'listing', id)
   revalidateBookings()
   revalidatePath('/listings')
@@ -165,6 +189,7 @@ export async function archiveListing(id: string, reason: string) {
   const email = await adminEmail()
   await _setListingStatus(id, 'archived', reason)
   await _writeAudit(email, 'listing.archive', 'listing', id, reason)
+  await tellListingOwner(id, title => ({ subject: `Your listing was taken down: ${title}`, heading: 'Listing archived', body: `our team took "${title}" off CASA, so students can no longer see or book it.`, reason, ctaLabel: 'My listings', path: '/my-listings' }))
   await releaseBookings({ action: 'close_listing', listingId: id, actorId: await adminUid() }, email, 'listing.archive', 'listing', id)
   revalidateBookings()
   revalidatePath('/listings')
@@ -184,6 +209,9 @@ export async function restoreListing(id: string, wasPublished: boolean) {
   const email = await adminEmail()
   await _setListingStatus(id, wasPublished ? 'published' : 'pending_review')
   await _writeAudit(email, 'listing.restore', 'listing', id)
+  await tellListingOwner(id, title => wasPublished
+    ? { subject: `Your listing is live again: ${title}`, heading: 'Listing restored', body: `"${title}" is visible to students again.`, ctaLabel: 'View listing', path: `/search/${id}` }
+    : { subject: `Your listing is back in review: ${title}`, heading: 'Listing restored', body: `"${title}" is back in the review queue. We will email you once it is reviewed.` })
   revalidatePath('/listings')
   revalidatePath('/')
 }
@@ -228,6 +256,8 @@ export async function approveDoc(id: string) {
   const email = await adminEmail()
   await _setDocStatus(id, 'approved', null)
   await _writeAudit(email, 'doc.approve', 'verification_doc', id)
+  const doc = await getDocument(id)
+  if (doc) await tellUser(doc.userId, { subject: `Document approved: ${doc.type}`, heading: 'Document approved', body: `your document "${doc.type}" was approved.`, ctaLabel: 'My documents', path: '/documents' })
   revalidatePath('/documents')
 }
 
@@ -235,6 +265,8 @@ export async function rejectDoc(id: string, reason: string) {
   const email = await adminEmail()
   await _setDocStatus(id, 'rejected', reason)
   await _writeAudit(email, 'doc.reject', 'verification_doc', id, reason)
+  const doc = await getDocument(id)
+  if (doc) await tellUser(doc.userId, { subject: `Document not approved: ${doc.type}`, heading: 'Document not approved', body: `your document "${doc.type}" was not approved. Please upload a new version.`, reason, ctaLabel: 'My documents', path: '/documents' })
   revalidatePath('/documents')
 }
 
@@ -361,6 +393,13 @@ async function emailTicketReply(inquiryId: string) {
         ticketNo: thread.ticketNo ?? 0,
         subject: thread.subject ?? '',
       }))
+    } else if (thread?.studentEmail && (await _studentUnread(inquiryId)) === 1) {
+      // Admin as host of a CASA listing. Like the app: one email per unread run.
+      const title = thread.listingTitle ?? 'your booking'
+      await tell({ email: thread.studentEmail, name: thread.studentName }, {
+        subject: `New message about ${title}`, heading: 'You have a new message',
+        body: `CASA sent you a message about "${title}".`, ctaLabel: 'Reply in Messages', path: '/messages',
+      })
     }
   } catch (err) {
     console.error('Failed to send ticket reply email', err)

@@ -928,6 +928,45 @@ export async function _sendMessage(inquiryId: string, senderId: string, body: st
     `INSERT INTO messages (id, inquiry_id, sender_id, body, msg_type, created_at) VALUES (?, ?, ?, ?, 'text', ?)`,
     [crypto.randomUUID(), inquiryId, senderId, body, Date.now()]
   )
+  await bumpInbox(inquiryId)
+}
+
+// Same as the student app's bumpInquiryAndNotify: the thread moves to the top
+// and each participant's unread badge goes up (the student, plus the landlord
+// when the listing has one; their "mark read" counts admin messages too).
+async function bumpInbox(inquiryId: string) {
+  await d1Run(`UPDATE inquiries SET updated_at = ? WHERE id = ?`, [Date.now(), inquiryId])
+  await d1Run(
+    `INSERT INTO user_inbox_counts (user_id, unread)
+     SELECT p, 1 FROM (
+       SELECT i.student_id AS p FROM inquiries i WHERE i.id = ?
+       UNION SELECT l.landlord_id FROM inquiries i JOIN listings l ON l.id = i.listing_id WHERE i.id = ?
+     ) WHERE p IS NOT NULL
+     ON CONFLICT(user_id) DO UPDATE SET unread = unread + 1`,
+    [inquiryId, inquiryId]
+  )
+}
+
+// How many messages the student hasn't read yet in this conversation.
+export async function _studentUnread(inquiryId: string): Promise<number> {
+  const row = await d1First<{ n: number }>(
+    `SELECT COUNT(*) AS n FROM messages m JOIN inquiries i ON i.id = m.inquiry_id
+     WHERE m.inquiry_id = ? AND m.sender_id <> i.student_id AND m.read_at IS NULL`,
+    [inquiryId]
+  )
+  return row?.n ?? 0
+}
+
+export async function _userContact(id: string) {
+  return d1First<{ email: string | null; name: string | null }>(`SELECT email, name FROM users WHERE id = ?`, [id])
+}
+
+// The host to tell about a decision on their listing; null for CASA listings (no host account).
+export async function _listingOwner(id: string) {
+  return d1First<{ id: string; email: string | null; name: string | null; title: string | null }>(
+    `SELECT u.id, u.email, u.name, l.title FROM listings l JOIN users u ON u.id = l.landlord_id WHERE l.id = ?`,
+    [id]
+  )
 }
 
 // Same row shape the student app's /api/chat/[inquiryId]/attachments writes,
@@ -937,6 +976,7 @@ export async function _sendFileMessage(inquiryId: string, senderId: string, meta
     `INSERT INTO messages (id, inquiry_id, sender_id, body, msg_type, metadata, created_at) VALUES (?, ?, ?, ?, 'file', ?, ?)`,
     [crypto.randomUUID(), inquiryId, senderId, metadata.name, JSON.stringify(metadata), Date.now()]
   )
+  await bumpInbox(inquiryId)
 }
 
 // Support tickets only — reuses inquiries.status ('open'/'resolved'), scoped
