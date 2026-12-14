@@ -3,6 +3,8 @@ import { adminAuth } from '@/lib/firebase-admin';
 import { d1Query } from '@/lib/d1';
 import { uploadToR2 } from '@/lib/r2';
 import { sniffMime } from '@/lib/sniff-mime';
+import { notifyAdmins } from '@/lib/email';
+import { adminAlertEmail } from '@/lib/emails/templates';
 
 const DOC_TYPES = ['Rental agreement', 'Insurance certificate', 'Proof of address', 'Other document'];
 const ALLOWED_TYPES = ['application/pdf', 'image/jpeg', 'image/png'];
@@ -103,6 +105,13 @@ export async function POST(req: NextRequest) {
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')`,
     [id, uid, docType, displayName, file.name, r2Key, sniffed, file.size, now]
   );
+
+  const alert = adminAlertEmail({
+    subject: 'Document waiting for review',
+    body: `${displayName || docType} (${file.name}) was uploaded.`,
+    path: `/documents?filter=pending&modal=${id}`,
+  });
+  notifyAdmins(alert.subject, alert.html);
 
   return NextResponse.json({
     document: {

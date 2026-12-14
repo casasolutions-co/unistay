@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from 'next/server'
 import { revalidateTag } from 'next/cache'
 import { ICON_PATHS } from '@/app/data/properties'
 import { d1Query } from '@/lib/d1'
+import { notifyAdmins } from '@/lib/email'
+import { adminAlertEmail } from '@/lib/emails/templates'
 import { getSignedUrl } from '@/lib/r2'
 import { cityCoords } from '@/lib/city-coords'
 import { adminAuth } from '@/lib/firebase-admin'
@@ -422,6 +424,12 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   // after review with no re-check (bait-and-switch).
   if (existing && existing.status === 'published' && contentChanged) {
     await d1Query('UPDATE listings SET status = ?, updated_at = ? WHERE id = ?', ['pending_review', now, id])
+    const alert = adminAlertEmail({
+      subject: 'Edited listing waiting for review',
+      body: 'A published listing was edited and is back in the review queue.',
+      path: `/listings/${id}`,
+    })
+    notifyAdmins(alert.subject, alert.html)
   }
 
   revalidateTag('listings', { expire: 0 })

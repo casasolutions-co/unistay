@@ -49,10 +49,10 @@ export async function applyVerificationStatus(userId: string, status: string, de
 
   if (status === 'verified') {
     const { subject, html } = kycApprovedEmail({ name: changed.name });
-    void sendEmail(changed.email, subject, html);
+    sendEmail(changed.email, subject, html);
   } else if (status === 'unverified') {
     const { subject, html } = kycRejectedEmail({ name: changed.name });
-    void sendEmail(changed.email, subject, html);
+    sendEmail(changed.email, subject, html);
   }
 }
 

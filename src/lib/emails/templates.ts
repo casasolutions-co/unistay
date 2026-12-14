@@ -262,3 +262,45 @@ export function supportTicketResolvedEmail(opts: {
     }),
   };
 }
+
+// --- Chat --------------------------------------------------------------------
+
+export function newMessageEmail(opts: {
+  name?: string | null;
+  fromName?: string | null;
+  about: string;
+  preview: string;
+}): EmailPayload {
+  const name = opts.name?.trim() || 'there';
+  const from = opts.fromName?.trim() || 'Someone';
+  const preview = opts.preview.length > 300 ? `${opts.preview.slice(0, 300)}…` : opts.preview;
+  return {
+    subject: `New message from ${from}`,
+    html: wrapEmail({
+      preheader: `${from} sent you a message about ${opts.about}.`,
+      heading: 'You have a new message',
+      bodyHtml: `
+        <p>Hi ${esc(name)}, ${esc(from)} sent you a message about <strong>${esc(opts.about)}</strong>:</p>
+        <p style="margin:12px 0;padding:12px 16px;background:#faf9fc;border-radius:8px;color:#3f3350;">${esc(preview)}</p>
+      `,
+      ctaLabel: 'Reply in Messages',
+      ctaUrl: `${APP_URL}/messages`,
+    }),
+  };
+}
+
+// --- Admin alerts --------------------------------------------------------------
+// New work for the admin team. ADMIN_APP_URL (the admin panel) adds a button.
+
+export function adminAlertEmail(opts: { subject: string; body: string; path: string }): EmailPayload {
+  const adminUrl = process.env.ADMIN_APP_URL?.replace(/\/$/, '');
+  return {
+    subject: `[Admin] ${opts.subject}`,
+    html: wrapEmail({
+      preheader: opts.body,
+      heading: opts.subject,
+      bodyHtml: `<p>${esc(opts.body)}</p>`,
+      ...(adminUrl ? { ctaLabel: 'Open admin panel', ctaUrl: `${adminUrl}${opts.path}` } : {}),
+    }),
+  };
+}

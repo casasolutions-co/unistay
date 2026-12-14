@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { adminAuth } from '@/lib/firebase-admin';
 import { d1Query } from '@/lib/d1';
+import { notifyAdmins } from '@/lib/email';
+import { adminAlertEmail } from '@/lib/emails/templates';
 
 function bearerToken(req: NextRequest): string | null {
   const h = req.headers.get('authorization') ?? '';
@@ -60,6 +62,13 @@ export async function POST(req: NextRequest) {
      VALUES (?, ?, ?, ?, ?, 'open', ?)`,
     [id, uid, targetType, targetId, reason, Date.now()]
   );
+
+  const { subject, html } = adminAlertEmail({
+    subject: `New report (${targetType})`,
+    body: String(reason).slice(0, 300),
+    path: '/reports',
+  });
+  notifyAdmins(subject, html);
 
   return NextResponse.json({ id });
 }

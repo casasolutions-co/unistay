@@ -3,8 +3,8 @@ import { adminAuth } from '@/lib/firebase-admin';
 import { d1Query } from '@/lib/d1';
 import { isBlockedPair } from '@/lib/chat';
 import { stayError } from '@/lib/stayDates';
-import { sendEmail } from '@/lib/email';
-import { bookingRequestEmail } from '@/lib/emails/templates';
+import { sendEmail, notifyAdmins } from '@/lib/email';
+import { bookingRequestEmail, adminAlertEmail } from '@/lib/emails/templates';
 
 // POST /api/bookings
 // Called from the listing details page "Request to book" CTA.
@@ -156,8 +156,16 @@ export async function POST(req: NextRequest) {
           listingTitle: listing?.title ?? 'your listing',
           moveIn: move_in,
         });
-        void sendEmail(landlord.email, subject, html);
+        sendEmail(landlord.email, subject, html);
       }
+    } else {
+      // A CASA listing has no host account: the admins accept or decline it.
+      const { subject, html } = adminAlertEmail({
+        subject: `Booking request: ${listing?.title ?? 'a CASA listing'}`,
+        body: `A student requested to book${move_in ? `, moving in ${move_in}` : ''}. Answer it as the host.`,
+        path: '/bookings',
+      });
+      notifyAdmins(subject, html);
     }
 
     return NextResponse.json({ inquiry_id: inquiryId, message_id: msgId });

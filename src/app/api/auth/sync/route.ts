@@ -52,7 +52,7 @@ export async function POST(req: NextRequest) {
   if (!existing && decoded.email) {
     // The token can predate updateProfile(displayName), so prefer the name the form sent.
     const { subject, html } = welcomeEmail({ name: profile?.name || decoded.name, role: userRole });
-    void sendEmail(decoded.email, subject, html);
+    sendEmail(decoded.email, subject, html);
   }
 
   // Return the user record including profile completeness

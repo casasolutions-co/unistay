@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { adminAuth } from '@/lib/firebase-admin';
 import { d1Query } from '@/lib/d1';
 import { attachmentUrls } from '@/lib/r2';
-import { bearerToken, verifyParticipant, resolveRecipient, isBlockedPair, bumpInquiryAndNotify } from '@/lib/chat';
+import { bearerToken, verifyParticipant, resolveRecipient, isBlockedPair, bumpInquiryAndNotify, emailNewMessage } from '@/lib/chat';
 
 type RawMessage = {
   id: string; sender_id: string; body: string;
@@ -152,6 +152,7 @@ export async function POST(
   );
 
   await bumpInquiryAndNotify(inquiryId, recipientId, now);
+  await emailNewMessage(inquiryId, uid, recipientId, msg_type === 'viewing_times' ? 'Suggested viewing times' : body.trim(), now);
 
   return NextResponse.json({ id, created_at: now });
 }

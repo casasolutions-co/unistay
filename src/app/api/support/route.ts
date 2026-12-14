@@ -1,8 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { adminAuth } from '@/lib/firebase-admin';
 import { d1Query } from '@/lib/d1';
-import { sendEmail } from '@/lib/email';
-import { supportTicketCreatedEmail } from '@/lib/emails/templates';
+import { sendEmail, notifyAdmins } from '@/lib/email';
+import { supportTicketCreatedEmail, adminAlertEmail } from '@/lib/emails/templates';
 
 // POST /api/support
 // Called from the contact form. Creates a support ticket — an inquiry with no
@@ -47,8 +47,13 @@ export async function POST(req: NextRequest) {
       [msgId, inquiryId, uid, message.trim(), now]
     );
 
-    // No unread bump here — there's no admin participant yet. Once admin auth
-    // exists, this is where a "notify any admin" step would go (see admin_support.md).
+    // No unread bump here: admins aren't inbox participants. They get an email.
+    const alert = adminAlertEmail({
+      subject: `New support ticket: ${subjectLine}`,
+      body: message.trim().slice(0, 300),
+      path: `/messages?thread=${inquiryId}`,
+    });
+    notifyAdmins(alert.subject, alert.html);
 
     if (email) {
       const [row] = await d1Query<{ ticket_no: number; name: string | null }>(
@@ -61,7 +66,7 @@ export async function POST(req: NextRequest) {
           ticketNo: row.ticket_no,
           subject: subjectLine,
         });
-        void sendEmail(email, emailSubject, html);
+        sendEmail(email, emailSubject, html);
       }
     }
 

@@ -3,7 +3,7 @@ import heicConvert from 'heic-convert';
 import { adminAuth } from '@/lib/firebase-admin';
 import { d1Query } from '@/lib/d1';
 import { uploadToR2, attachmentUrls } from '@/lib/r2';
-import { bearerToken, verifyParticipant, resolveRecipient, isBlockedPair, bumpInquiryAndNotify } from '@/lib/chat';
+import { bearerToken, verifyParticipant, resolveRecipient, isBlockedPair, bumpInquiryAndNotify, emailNewMessage } from '@/lib/chat';
 import { sniffMime } from '@/lib/sniff-mime';
 
 const PHOTO_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/heic', 'image/heif'];
@@ -128,6 +128,7 @@ export async function POST(
     [messageId, inquiryId, uid, file.name, JSON.stringify(metadata), now]
   );
   await bumpInquiryAndNotify(inquiryId, recipientId, now);
+  await emailNewMessage(inquiryId, uid, recipientId, `Sent a file: ${file.name}`, now);
 
   // Include the links so the sender can open what they just sent without reloading.
   return NextResponse.json({ id: messageId, created_at: now, metadata: { ...metadata, ...attachmentUrls(r2Key, file.name) } });

@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { adminAuth } from '@/lib/firebase-admin';
 import { d1Query } from '@/lib/d1';
+import { notifyAdmins } from '@/lib/email';
+import { adminAlertEmail } from '@/lib/emails/templates';
 import { parseLandlordApplication, LandlordApplication } from '@/lib/landlordApplication';
 
 // GET: current landlord application status (for the /list page's gate UI).
@@ -91,5 +93,11 @@ export async function POST(req: NextRequest) {
     `UPDATE users SET landlord_status = 'pending', landlord_applied_at = ?, landlord_note = NULL WHERE id = ?`,
     [now, uid]
   );
+  const { subject, html } = adminAlertEmail({
+    subject: 'New landlord application',
+    body: `${a.companyName || 'A user'} applied to become a landlord (${a.rentalType}, ${a.listingCount} listings).`,
+    path: `/users/${uid}`,
+  });
+  notifyAdmins(subject, html);
   return NextResponse.json({ landlordStatus: 'pending' });
 }

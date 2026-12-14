@@ -4,6 +4,8 @@ import { searchPartnerListings } from '@/lib/listings/partner'
 import type { UnifiedListing } from '@/lib/listings/types'
 import { adminAuth } from '@/lib/firebase-admin'
 import { d1Query } from '@/lib/d1'
+import { notifyAdmins } from '@/lib/email'
+import { adminAlertEmail } from '@/lib/emails/templates'
 import { getSignedUrl } from '@/lib/r2'
 import { cityCoords } from '@/lib/city-coords'
 import { matchingCities, inList } from '@/lib/listings/cities'
@@ -467,6 +469,12 @@ export async function POST(req: NextRequest) {
     }).catch(err => console.error('[geocode] failed:', err));
 
     revalidateTag('listings', { expire: 0 });
+    const alert = adminAlertEmail({
+      subject: 'Listing waiting for review',
+      body: `"${title.trim()}" in ${city.trim()} was submitted for review.`,
+      path: `/listings/${listingId}`,
+    });
+    notifyAdmins(alert.subject, alert.html);
     return NextResponse.json({ listing_id: listingId });
   } catch (err) {
     console.error('[POST /api/listings]', err);

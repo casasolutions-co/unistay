@@ -2,8 +2,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { adminAuth } from '@/lib/firebase-admin';
 import { d1Query } from '@/lib/d1';
 import { isBlockedPair } from '@/lib/chat';
-import { sendEmail } from '@/lib/email';
-import { newInquiryEmail } from '@/lib/emails/templates';
+import { sendEmail, notifyAdmins } from '@/lib/email';
+import { newInquiryEmail, adminAlertEmail } from '@/lib/emails/templates';
 
 // POST /api/inquiries
 // Called from the listing details page "Message host" form.
@@ -92,8 +92,16 @@ export async function POST(req: NextRequest) {
           listingTitle: listing?.title ?? 'your listing',
           message: message.trim(),
         });
-        void sendEmail(landlord.email, subject, html);
+        sendEmail(landlord.email, subject, html);
       }
+    } else {
+      // A CASA listing has no host account: the admins answer it.
+      const { subject, html } = adminAlertEmail({
+        subject: `New inquiry: ${listing?.title ?? 'a CASA listing'}`,
+        body: message.trim().slice(0, 300),
+        path: `/messages?thread=${inquiryId}`,
+      });
+      notifyAdmins(subject, html);
     }
 
     return NextResponse.json({ inquiry_id: inquiryId, message_id: msgId });

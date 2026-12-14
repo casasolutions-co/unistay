@@ -45,7 +45,7 @@ async function tellApplicants(listingId: string, rows: Applicant[], reason: Book
     );
     if (student?.email) {
       const { subject, html } = bookingClosedEmail({ name: student.name, listingTitle: listing?.title ?? 'the listing', reason });
-      void sendEmail(student.email, subject, html);
+      sendEmail(student.email, subject, html);
     }
   }
 }
@@ -207,7 +207,7 @@ export async function moveBooking(opts: {
           reason: asStudent ? 'withdrawn' : 'host_cancelled',
         })
       : bookingStatusEmail({ studentName: recipient.name, listingTitle, status: status as 'accepted' | 'declined' | 'confirmed' });
-    void sendEmail(recipient.email, subject, html);
+    sendEmail(recipient.email, subject, html);
   }
 
   return { ok: true, metadata, confirmation };
