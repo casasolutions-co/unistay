@@ -2,6 +2,7 @@
 
 import { useState, useRef, useEffect } from 'react';
 import dynamic from 'next/dynamic';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { onAuthStateChanged, User } from 'firebase/auth';
 import { auth } from '@/lib/firebase';
@@ -53,6 +54,7 @@ export default function ApartmentDetailsMobile({ property: p }: Props) {
   const adminFee = p.adminFee ?? 0; // CASA-only; the API sends 0 for everything else
   const dueTotal = warmRent + (p.deposit ?? 0) + adminFee;
   const isPartner = !!p.externalLink;
+  const isOwner = !!authUser && authUser.uid === p.landlord_id;
 
   // Same defaults as the desktop page: dates from search, else earliest availability.
   const urlParams = typeof window === 'undefined' ? null : new URLSearchParams(window.location.search);
@@ -379,10 +381,10 @@ export default function ApartmentDetailsMobile({ property: p }: Props) {
                   <div className={styles.hostMeta}>{p.hostListings} listing{p.hostListings === '1' ? '' : 's'}</div>
                 </div>
               </div>
-              <button type="button" className={styles.messageBtn} onClick={() => setMsgModal(true)}>
+              {!isOwner && <button type="button" className={styles.messageBtn} onClick={() => setMsgModal(true)}>
                 <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
                 Message host
-              </button>
+              </button>}
             </div>
           </div>
 
@@ -442,7 +444,11 @@ export default function ApartmentDetailsMobile({ property: p }: Props) {
             Utilities incl.
           </span>
         </div>
-        {isPartner ? (
+        {isOwner ? (
+          <Link href="/my-listings" className={styles.bookingBtn} style={{ textDecoration: 'none', textAlign: 'center' }}>
+            Your listing · Manage
+          </Link>
+        ) : isPartner ? (
           <a href={p.externalLink!} target="_blank" rel="noopener noreferrer" className={styles.bookingBtn} style={{ textDecoration: 'none', textAlign: 'center' }}>
             View on HousingAnywhere →
           </a>

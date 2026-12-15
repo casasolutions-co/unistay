@@ -550,7 +550,12 @@ export default function DetailsPage({ params }: PageProps) {
                 </div>
               )}
 
-              {property.externalLink ? (
+              {authUser && authUser.uid === property.landlord_id ? (
+                // Host viewing their own listing: nothing to book or message.
+                <Link href="/my-listings" className={styles.bookBtn} style={{ textAlign: 'center', textDecoration: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                  This is your listing · Manage
+                </Link>
+              ) : property.externalLink ? (
                 <a href={property.externalLink} target="_blank" rel="noopener noreferrer" className={styles.bookBtn} style={{ textAlign: 'center', textDecoration: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
                   View on HousingAnywhere →
                 </a>
