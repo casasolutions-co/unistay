@@ -246,6 +246,13 @@ export default function DetailsPage({ params }: PageProps) {
   return (
     <div style={{ fontFamily: 'var(--font-manrope), system-ui, sans-serif', color: '#1c1530', background: 'var(--page)', minHeight: '100vh' }}>
 
+      {/* Only the landlord can open a non-published listing, so this is the post-submit notice. */}
+      {property.status === 'pending_review' && (
+        <div role="status" style={{ background: '#fff7e6', borderBottom: '1px solid #f3d9a4', color: '#7a4b00', padding: '12px 20px', fontSize: 14, fontWeight: 600, textAlign: 'center' }}>
+          Your listing is under review. It will go live once our team approves it. Until then, only you can see this page.
+        </div>
+      )}
+
       {/* ── MOBILE VIEW ── */}
       <div className={styles.mobileOnly}>
         <ApartmentDetailsMobile property={property} />
